@@ -16,7 +16,9 @@ std::size_t rank(const F& logits,U target) {
 }
 }
 int main(int argc,char** argv) try {
-    check(argc==3,"Usage: diagnose-sft TOKENIZER CHECKPOINT < prompts.tsv");
+    check(argc==3 || argc==4,"Usage: diagnose-sft TOKENIZER CHECKPOINT [MAX_NEW] < prompts.tsv");
+    const U budget=argc==4?number(argv[3]):32;
+    check(budget>=1 && budget<=128,"Invalid diagnostic generation budget");
     const auto tok=Tokenizer::load(argv[1]);
     auto loaded=load_checkpoint(argv[2],tok);
     auto& model=*loaded.model;
@@ -44,6 +46,7 @@ int main(int argc,char** argv) try {
         const auto dense=model.logits(full);
         Cache cache(model.c.layers);
         const auto first=prefill(model,prompt,cache,128);
+        const Cache prompt_cache=cache; // Branch from the same prompt, before supplying any targets.
         float delta=0;
         auto parity=[&](const F& logits,std::size_t at){
             for(U j=0;j<model.c.vocab;++j) delta=std::max(delta,std::abs(logits[j]-dense[at*model.c.vocab+j]));
@@ -58,12 +61,11 @@ int main(int argc,char** argv) try {
         std::cout<<"probe\t"<<id<<'\t'<<prompt.size()<<'\t'<<delta<<'\t'<<rank(first,train.tokens[prompt.size()])
                  <<'\t'<<rank(after,eot)<<'\n';
         for(unsigned mode=0;mode<3;++mode) {
-            Cache c(model.c.layers); // No reference tokens are passed to generation.
-            auto logits=prefill(model,prompt,c,128);
+            auto c=prompt_cache; // No reference tokens are passed to generation.
+            auto logits=first;
             Sampling opt; opt.temperature=mode?.7f:0; opt.top_k=30; opt.top_p=.9f;
             std::mt19937 seed(mode==2?137:42);
             Tokens made; bool stopped=false;
-            constexpr unsigned budget=32;
             for(unsigned k=0;k<budget;++k) {
                 const auto token=sample_token(logits,opt,seed,true);
                 if(token==eot) {stopped=true;break;}

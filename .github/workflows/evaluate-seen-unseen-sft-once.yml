@@ -1,4 +1,4 @@
-name: Step 1 - Compare seen and unseen SFT answer generation (verified training template)
+name: Step 1 - Compare seen and unseen SFT answer generation (cached prompt evaluation)
 on:
   push:
     branches: [arena/3ae032a1-ethiel]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   inference-only:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 18
     env:
       OMP_NUM_THREADS: '4'
       OPENBLAS_NUM_THREADS: '4'

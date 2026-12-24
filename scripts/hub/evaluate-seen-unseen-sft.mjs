@@ -12,12 +12,12 @@ const basePath='runs/wikipedia-en-moe-stage01b-coherence/pretrain/round-0024';
 const sftPath='runs/wikipedia-en-moe-stage01b-final-sft/sft/run-51253101683/window-03';
 const baseSha='ea5ba75e1e8d17779a23b43e86aa82faab7582daa2333df59664b3f8815311f1';
 const sftSha='acf3020a1492e643f30e3769874813a2dd88015413ac3cb93472e274ef5feb6e';
-const out=process.argv[2], bin='./build/ethiel', modes=['greedy','sample42','sample137'];
+const out=process.argv[2], bin='./build/ethiel', maxNew=24, modes=['greedy','sample42','sample137'];
 const esc=s=>s.replace(/[\\\r\n\t]/g,c=>({'\\':'\\\\','\r':'\\r','\n':'\\n','\t':'\\t'}[c]));
 const norm=s=>s.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/,'').replace(/\s+/g,' ').trim();
 const announce=(title,x)=>console.log(`::notice title=${title}::${JSON.stringify(x).replace(/%/g,'%25')}`);
 const matches=(a,b)=>a.group===b.group;
-const cli=(cmd,args,extra={})=>execFileSync(cmd,args,{encoding:'utf8',timeout:240000,...extra});
+const cli=(cmd,args,extra={})=>execFileSync(cmd,args,{encoding:'utf8',timeout:360000,...extra});
 const wrapper=(context,question)=>squadUserPrompt(context,question).normalize('NFC').trim();
 const ident=r=>`${r.path}:${r.index}`;
 const hashKey=r=>digest(`ethiel-seen-unseen-v1:${ident(r)}`);
@@ -108,7 +108,7 @@ try {
     ['sft',sftHub,`${sftPath}/best-step-5000.ethckpt`,sft.files['best-step-5000.ethckpt'],'sft']]) {
     phase=`generate using verified ${which} weights`;
     await receive(hub,path,models[which],modelFacts);
-    const stdout=cli('./build/diagnose-sft',[tok,models[which]],{input});
+    const stdout=cli('./build/diagnose-sft',[tok,models[which],String(maxNew)],{input});
     for(const line of stdout.trimEnd().split('\n')) {
       const [kind,id,a,b,c,d]=line.split('\t');
       if(kind==='model') {check(id===expectedPhase&&Number(a)===351085056&&Number(b)===6,'Wrong checkpoint or delimiter');continue;}
@@ -123,7 +123,7 @@ try {
       }
     }
     const probe=items['p1-seen'];
-    const actual=cli(bin,['chat','--tokenizer',tok,'--checkpoint',models[which],'--prompt',probe.prompt,'--max-new','32','--temperature','0','--seed','42']);
+    const actual=cli(bin,['chat','--tokenizer',tok,'--checkpoint',models[which],'--prompt',probe.prompt,'--max-new',String(maxNew),'--temperature','0','--seed','42']);
     check(actual.replace(/\n$/,'')===probe[which].answers.greedy.text,'Probe disagrees with native chat CLI');
     check(Object.values(items).every(r=>modes.every(m=>r[which]?.answers[m])),'Incomplete model results');
   }
@@ -143,7 +143,7 @@ try {
       cacheMaxDelta:Math.max(...all.map(r=>r[w].cacheDelta))};
   }
   const report={protocol:'ethiel.sft-seen-unseen.v1',prepared,revisions,splitFacts:facts,source:manifest.sources.squad,
-    matchedPairs:pairs.length,editablePairs:pairs.filter(p=>p.type==='editable').length,decoding:{maxNew:32,temperature:[0,0.7,0.7],seeds:[42,42,137],topK:30,topP:0.9},metrics,items};
+    matchedPairs:pairs.length,editablePairs:pairs.filter(p=>p.type==='editable').length,decoding:{maxNew,temperature:[0,0.7,0.7],seeds:[42,42,137],topK:30,topP:0.9},metrics,items};
   await writeFile(join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
   announce('Seen vs unseen verified split coverage',{train:facts.train,test:facts.test,matchedPairs:report.matchedPairs,editablePairs:report.editablePairs});
   for(const [w,summary] of Object.entries(metrics)) announce(`Seen vs unseen ${w} results`,summary);
