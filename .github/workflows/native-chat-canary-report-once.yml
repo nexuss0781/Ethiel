@@ -1,0 +1,56 @@
+name: Read back the native chat readiness decision (no training)
+on:
+  push:
+    branches: [arena/3ae032a1-ethiel]
+    paths: [.github/workflows/native-chat-canary-report-once.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51667493970
+          name: ethiel-native-chat-canary-report
+          path: canary-readback
+      - name: Independently check exact answers, pairs and completed update counts
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const doc=JSON.parse(readFileSync('canary-readback/report.json','utf8'));
+          const raw=readFileSync('canary-readback/updates.log','utf8');
+          assert.equal(doc.schema,'ethiel.native-chat-canary.v1');
+          assert.ok(doc.decision && !doc.failurePhase);
+          const notice=(name,value)=>console.log(`::notice title=${name}::${JSON.stringify(value).replace(/%/g,'%25')}`);
+          let traceTotal=0;
+          for(const [name,stage] of Object.entries(doc.stages)) {
+            traceTotal+=stage.completedUpdates;
+            let streak=0, hit=false;
+            const checks=stage.checks.map(c=>{
+              assert.equal(c.predictions.length,16);
+              const scores=c.predictions.map((p,i)=>{
+                const q=doc.fixtures.canary[i];
+                assert.equal(p.id,q.id); assert.equal(p.answer,q.answer);
+                const ok=p.stop==='eot'&&p.generated.normalize('NFC').trim()===q.answer;
+                assert.equal(p.correct,ok);
+                return ok;
+              });
+              const exact=scores.filter(Boolean).length;
+              const pairs=Array.from({length:8},(_,i)=>scores[i*2]&&scores[i*2+1]).filter(Boolean).length;
+              assert.equal(c.exact,exact); assert.equal(c.completePairs,pairs);
+              streak=c.step&&pairs===8?streak+1:0; hit ||= streak===2;
+              return [c.step,exact,pairs,c.eot,c.seenLoss];
+            });
+            if(checks.length) assert.equal(stage.stop==='pass',hit);
+            notice(`Verified ${name}`,{updates:stage.completedUpdates,targets:stage.dataset.targets,stop:stage.stop,checks});
+          }
+          assert.equal(raw.split('\n').filter(l=>l.startsWith('train step=')).length,traceTotal);
+          notice('Verified final readiness decision',{decision:doc.decision,elapsedSeconds:doc.elapsedSeconds,
+            stages:Object.keys(doc.stages),oneTurn:doc.oneTurn&&{groups:doc.oneTurn.score.groups,pairs:doc.oneTurn.score.completePairs,prose:doc.oneTurn.prose},
+            multiTurn:doc.multiTurn&&{groups:doc.multiTurn.score.groups,capCount:doc.multiTurn.score.capCount,prose:doc.multiTurn.prose}});
+          JS
