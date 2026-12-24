@@ -66,7 +66,7 @@ function conversation(key,row) {
   const text=messages.map(m=>typeof m.content==='string'?m.content.normalize('NFC').trim():'');
   if(text.some(s=>!s || s.length>5000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(s))) return null;
   return {line:`user:${enc(text[0])}\tassistant:${enc(text[1])}`,
-    fingerprint:digest(norm(key==='squad'?row.question:text[0])),group:key==='squad'?digest(norm(row.title)):null};
+    prompt:text[0],answer:text[1],fingerprint:digest(norm(key==='squad'?row.question:text[0])),group:key==='squad'?digest(norm(row.title)):null};
 }
 function encodeMask(idx,length) {
   const result=Buffer.alloc(Math.ceil(length/8));
@@ -243,21 +243,25 @@ export function validateCoherence(m,expected) {
   auditSelections(units);
   return m;
 }
-export async function materializeCoherence(m,role,out,tok,binary=bin) {
+export async function materializeCoherence(m,role,out,tok,binary=bin,onVerifiedSquadRows) {
   const unit=role==='validation'||role==='test'||(role==='train'&&m.phase==='sft')?m[role]:
     m.phase==='pretrain'&&/^worker-\d+$/.test(role)?m.training[Number(role.slice(7))]:null;
   check(unit?.spans?.length,'Invalid data role');
   await mkdir(dirname(out),{recursive:true});
   await verifyLocalFile(tok,m.tokenizer);
-  const lines=[];
+  check(!onVerifiedSquadRows || m.phase==='sft' && typeof onVerifiedSquadRows==='function','Invalid SQuAD evidence callback');
+  const lines=[], squad=[];
   for(const r of unit.spans) {
     const b=Buffer.from(r.mask,'base64');
     check(b.length===Math.ceil((r.end-r.start)/8) && b.toString('base64')===r.mask,'Invalid row selection mask');
     const rows=await range(r.key,{path:r.path,bytes:r.bytes},r.start,r.end);
     let n=0;
     for(let i=0;i<rows.length;++i) if(picked(b,i)) {
-      const text=m.phase==='pretrain'?document(r.key,rows[i]):conversation(r.key,rows[i])?.line;
+      const row=rows[i], c=m.phase==='sft'?conversation(r.key,row):null;
+      const text=m.phase==='pretrain'?document(r.key,row):c?.line;
       check(text,'Selected row no longer passes preparation');
+      if(onVerifiedSquadRows && r.key==='squad') squad.push({role,path:r.path,index:r.start+i,prompt:c.prompt,answer:c.answer,
+        group:c.group,question:row.question,context:row.context,alternatives:row.answers.text});
       lines.push(text);++n;
     }
     check(n===r.count,'Selected row count changed');
@@ -272,6 +276,7 @@ export async function materializeCoherence(m,role,out,tok,binary=bin) {
       result.identity===unit.stats.identity,'Prepared files differ from the audited tokenization');
     const {copyFile}=await import('node:fs/promises');
     await copyFile(built,out,1); // COPYFILE_EXCL
+    if(onVerifiedSquadRows) await onVerifiedSquadRows(squad); // Only after complete native split identity verification.
     return result;
   } finally { await rm(temporary,{recursive:true,force:true}); }
 }
