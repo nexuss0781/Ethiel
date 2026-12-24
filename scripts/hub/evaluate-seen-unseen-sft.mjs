@@ -35,12 +35,12 @@ function alternate(r) {
   else if(/^[A-Z][\p{L}.'’ -]{2,42}$/u.test(old) && /^who\b/i.test(q)) {type='person';next='Ari Vale';}
   else if(/^[A-Z][\p{L}.'’ -]{2,42}$/u.test(old) && /^where\b/i.test(q)) {type='place';next='Riverton';}
   else return null;
-  const literal=old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const pattern=new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`,'gu');
-  const context=r.context.normalize('NFC');
-  if([...context.matchAll(pattern)].length!==1 || norm(q).includes(norm(old)) || norm(context).includes(norm(next)) || norm(q).includes(norm(next))) return null;
+  const context=r.context.normalize('NFC'), at=context.indexOf(old);
+  const wordChar=c=>c && /[\p{L}\p{N}]/u.test(c);
+  if(at<0 || context.indexOf(old,at+old.length)>=0 || wordChar(context[at-1]) || wordChar(context[at+old.length]) ||
+    norm(q).includes(norm(old)) || norm(context).includes(norm(next)) || norm(q).includes(norm(next))) return null;
   if(references(r).some(a=>!norm(a).includes(norm(old)) && !norm(old).includes(norm(a)))) return null;
-  const prompt=wrapper(context.replace(pattern,next),r.question);
+  const prompt=wrapper(context.slice(0,at)+next+context.slice(at+old.length),r.question);
   check(prompt!==r.prompt && prompt.replace(next,old)===r.prompt,'Counterfactual changed more than one item');
   return {prompt,references:[next],oldAnswer:old,editType:type};
 }
