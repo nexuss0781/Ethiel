@@ -78,3 +78,23 @@ The earlier three-step decision remains on record above. The approved follow-up 
 1. **16 seen prompts, eight contrast pairs.** A pair has the same question and wording except for one changed fact. Eight exact answers each occur twice across the 16 examples. A pair earns credit only if both greedy replies exactly match and emit EOT within 12 generated tokens. Require **8/8 pairs at two consecutive 32-update checks**. Start with a random-init tiny dense control (cap 1,024 updates); only a dense pass unlocks one attempt on pinned untuned 351M Stage 1B (cap 256 updates, batch 1, peak LR 0.0003). A valid miss stops the experiment.
 2. **Conditional one-turn pilot.** If Stage 1B passes, run 192 updates on 48 new short grounded/instruction examples, from the scratch fitting checkpoint. Keep 16 synthetic validation prompts with distinct facts, labels or wording out of training. Require at least 6/8 in each category and at least 3/4 grounded contrast pairs, with EOT. Relative to untuned Stage 1B, the mean token NLL on a fixed 16-record prefix of the hash-verified prose validation split must not rise by more than 0.15. This is a small retention check, not a claim about overall prose quality.
 3. **Conditional multi-turn pilot.** If the one-turn pilot passes, run 144 updates on 36 scripted dialogues and score a separate set of 12 dialogues using the production interactive CLI with its generated history. Require at least 3/4 whole dialogues each for remembering, correction, and clarification, no generation caps, and retention of the one-turn and prose gates. A pass would justify comparing data and compute at the same size, not scaling by itself. No checkpoint is published; only diagnostics are retained.
+
+### Final pre-scale decision: no-go
+
+[Completed CPU experiment](https://github.com/nexuss0781/Ethiel/actions/runs/51667493970) · [Full report and raw update log](https://github.com/nexuss0781/Ethiel/actions/runs/51667493970/artifacts/17800904899) · [Independent readback and rescoring (no training)](https://github.com/nexuss0781/Ethiel/actions/runs/51670596915)
+
+The pinned-tokenizer fixture contained **16 records / 44 assistant targets**. The dense positive control got all **16/16** replies and **8/8** pairs right at steps **352 and 384**, the first two consecutive passing checks. This establishes that the fixture is learnable through the native training and decoding path under the dense recipe; it is not a matched architecture comparison.
+
+| Stage 1B updates | Exact greedy + EOT | Both variants correct | EOT | Seen token NLL |
+|---:|---:|---:|---:|---:|
+| 0 | 0/16 | 0/8 | 0/16 | 7.8687 |
+| 32 | 4/16 | 0/8 | 16/16 | 1.5362 |
+| 64 | 4/16 | 0/8 | 16/16 | 1.1523 |
+| 96 | 8/16 | 2/8 | 16/16 | 0.4371 |
+| 128 | 8/16 | 2/8 | 16/16 | 0.3016 |
+| 160 | 12/16 | 4/8 | 16/16 | 0.2269 |
+| 192 | 12/16 | 4/8 | 16/16 | 0.1799 |
+| 224 | 13/16 | 5/8 | 16/16 | 0.1500 |
+| 256 | 13/16 | 5/8 | 16/16 | 0.2125 |
+
+Stage 1B completed the full update budget. It never reached 8/8 pairs, so the held-out one-turn and multi-turn pilots did not run. On this bounded recipe, even reliable stopping and improved seen loss did not yield reliable fact-sensitive answers. The experiment does not establish that the architecture is at fault or that all other recipes fail. **Close this reopening: do not scale, do not launch bulk SFT, and do not treat the archived checkpoint as conversationally ready.** Both one-time triggers were removed; no production weights were changed or published.
