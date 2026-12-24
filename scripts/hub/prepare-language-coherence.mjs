@@ -54,12 +54,13 @@ function document(key,row) {
   const s=row.text.normalize('NFC').replace(/[\r\n]+/g,' ').trim();
   return s.length>=80 && s.length<=24000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(s)?s:'';
 }
+export const squadUserPrompt=(context,question)=>`Read the passage and answer the question using only the passage.\n\nPassage: ${context}\n\nQuestion: ${question}`;
 function conversation(key,row) {
   let messages=row.messages;
   if(key==='squad') {
     const answer=row.answers?.text?.[0];
     if(![row.title,row.context,row.question,answer].every(x=>typeof x==='string' && x.trim()) || !row.context.includes(answer)) return null;
-    messages=[{role:'user',content:`Read the passage and answer the question using only the passage.\n\nPassage: ${row.context}\n\nQuestion: ${row.question}`},
+    messages=[{role:'user',content:squadUserPrompt(row.context,row.question)},
       {role:'assistant',content:answer}];
   }
   if(!Array.isArray(messages) || messages.length!==2 || messages[0]?.role!=='user' || messages[1]?.role!=='assistant') return null;

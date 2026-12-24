@@ -4,7 +4,7 @@ import {appendFile,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {Hub} from './transport.mjs';
 import {check,digest,verifyLocalFile} from './dataset-metadata.mjs';
-import {materializeCoherence,validateCoherence} from './prepare-language-coherence.mjs';
+import {materializeCoherence,squadUserPrompt,validateCoherence} from './prepare-language-coherence.mjs';
 
 const repo='Nexuss0781/ethiel', prepared='358b84dfb565982d640a725fc0fdacd058417fcc';
 const revisions={base:'4c752474e7c864ab504fbb9d48f7a2a7e4d68cbd',sft:'f1611fb7d8c49d4ac8ad7d50145faa9bdd7a31cd'};
@@ -18,7 +18,7 @@ const norm=s=>s.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/,'').rep
 const announce=(title,x)=>console.log(`::notice title=${title}::${JSON.stringify(x).replace(/%/g,'%25')}`);
 const matches=(a,b)=>a.group===b.group;
 const cli=(cmd,args,extra={})=>execFileSync(cmd,args,{encoding:'utf8',timeout:240000,...extra});
-const wrapper=(context,question)=>`Read the passage and answer the question using only the passage.\\n\\nPassage: ${context}\\n\\nQuestion: ${question}`.normalize('NFC').trim();
+const wrapper=(context,question)=>squadUserPrompt(context,question).normalize('NFC').trim();
 const ident=r=>`${r.path}:${r.index}`;
 const hashKey=r=>digest(`ethiel-seen-unseen-v1:${ident(r)}`);
 const byHash=(a,b)=>hashKey(a).localeCompare(hashKey(b));
