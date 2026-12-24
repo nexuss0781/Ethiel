@@ -1,0 +1,42 @@
+name: Step 2 - Fit the 32-example Ethiel diagnostic once
+on:
+  push:
+    branches: [arena/3ae032a1-ethiel]
+    paths: [.github/workflows/stage-one-b-fitting-probe-once.yml]
+permissions:
+  contents: read
+concurrency:
+  group: stage1b-fitting-probe-once
+  cancel-in-progress: false
+jobs:
+  fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the native CPU trainer and diagnostic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev
+          make -j2 BLAS=1 build/ethiel build/diagnose-sft
+          npm ci --ignore-scripts --prefix scripts/hub
+      - name: Fit only the registered 32-row fixture and stop at the gate or cap
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: node scripts/hub/run-stage-one-b-fitting-probe.mjs "$RUNNER_TEMP/ethiel-fitting-probe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ethiel-step2-fitting-probe-report
+          path: |
+            ${{ runner.temp }}/ethiel-fitting-probe/report.json
+            ${{ runner.temp }}/ethiel-fitting-probe/updates.log
+          if-no-files-found: warn

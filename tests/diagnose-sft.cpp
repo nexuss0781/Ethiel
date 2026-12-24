@@ -16,8 +16,10 @@ std::size_t rank(const F& logits,U target) {
 }
 }
 int main(int argc,char** argv) try {
-    check(argc==3 || argc==4,"Usage: diagnose-sft TOKENIZER CHECKPOINT [MAX_NEW] < prompts.tsv");
-    const U budget=argc==4?number(argv[3]):32;
+    check(argc>=3 && argc<=5,"Usage: diagnose-sft TOKENIZER CHECKPOINT [MAX_NEW [MODES]] < prompts.tsv");
+    const U budget=argc>=4?number(argv[3]):32;
+    const U modes=argc==5?number(argv[4]):3;
+    check(modes>=1 && modes<=3,"Invalid diagnostic mode count");
     check(budget>=1 && budget<=128,"Invalid diagnostic generation budget");
     const auto tok=Tokenizer::load(argv[1]);
     auto loaded=load_checkpoint(argv[2],tok);
@@ -60,7 +62,7 @@ int main(int argc,char** argv) try {
         check(!after.empty() && std::isfinite(delta),"Invalid reference continuation");
         std::cout<<"probe\t"<<id<<'\t'<<prompt.size()<<'\t'<<delta<<'\t'<<rank(first,train.tokens[prompt.size()])
                  <<'\t'<<rank(after,eot)<<'\n';
-        for(unsigned mode=0;mode<3;++mode) {
+        for(unsigned mode=0;mode<modes;++mode) {
             auto c=prompt_cache; // No reference tokens are passed to generation.
             auto logits=first;
             Sampling opt; opt.temperature=mode?.7f:0; opt.top_k=30; opt.top_p=.9f;
