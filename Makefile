@@ -35,3 +35,7 @@ build/diagnose-sft: tests/diagnose-sft.cpp $(COMMON) $(HEADERS)
 build/audit-sft: tests/audit-sft.cpp $(COMMON) $(HEADERS)
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/audit-sft.cpp $(COMMON) $(LDLIBS) -o $@
+
+build/fit-first-token-control: tests/fit-first-token-control.cpp $(COMMON) $(HEADERS)
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/fit-first-token-control.cpp $(COMMON) $(LDLIBS) -o $@
