@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 22
     env:
       OMP_NUM_THREADS: '4'
-      OPENBLAS_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v4
         with:

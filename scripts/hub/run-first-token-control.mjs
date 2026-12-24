@@ -73,6 +73,18 @@ try {
   }
   summary.baseline=evaluate(0,init);
   await save();
+  // Same-run check against the production path, before comparing the two arms.
+  phase='native unweighted reference window';
+  const planPath=join(out,'native-plan.conf'), optimizer=join(out,'native-reference-opt.ethckpt'), native=join(out,'native-reference.ethckpt');
+  const plan=summary.config.split('\n').filter(l=>/^(steps|batch|warmup|lr|min_lr|seed)=/.test(l));
+  check(plan.length===6,'Incomplete control optimizer plan');
+  await writeFile(planPath,plan.join('\n')+'\n');
+  run(bin,['finetune',...args,'--from',init,'--config',planPath,'--data',dataset,'--out',optimizer,'--until','32','--save-every','0']);
+  run(bin,['export',...args,'--checkpoint',optimizer,'--out',native]);
+  const reference=evaluate(32,native);
+  summary.nativeReference32={nll:reference.nll,exact:reference.exact};
+  await rm(optimizer);
+  await rm(native);
   for(const weight of [1,4]) {
     phase=`train first weight ${weight}`;
     const scratch=join(out,`weight-${weight}`);
@@ -85,6 +97,13 @@ try {
     let streak=0;
     for(let step=32;step<=1024;step+=32) {
       const path=join(scratch,`${step}.ethckpt`), metrics=evaluate(step,path);
+      if(weight===1&&step===32) {
+        check(Math.abs(metrics.nll-reference.nll)<.0001&&metrics.predictions.every((p,i)=>
+          p.answer===reference.predictions[i].answer&&p.stop===reference.predictions[i].stop),
+          'Unweighted diagnostic failed the same-run native reference window');
+        summary.nativeReference32.agrees=true;
+        notice('Native first window parity',summary.nativeReference32);
+      }
       result.checks.push(metrics);
       streak=metrics.exact>=30&&metrics.completePairs===8?streak+1:0;
       if(streak===2) result.firstGateStep??=step;
@@ -98,9 +117,10 @@ try {
       checks:result.checks.map(c=>[c.step,c.exact,c.completePairs])});
   }
   if(!localTok) {
-    // Identical seed, Order, loss normalization, optimizer and CPU kernel as the prior dense run.
     const last=summary.arms[0].checks.at(-1);
-    check(last.exact===29&&Math.abs(last.nll-.168663343)<.0001,'Unweighted arm failed to reproduce the earlier dense control');
+    summary.historicalReference={exact:29,nll:.168663343,matched:
+      last.exact===29&&Math.abs(last.nll-.168663343)<.0001};
+    notice('Historical dense result (not a same-run control)',summary.historicalReference);
   }
   summary.completed=true;
   await save();
