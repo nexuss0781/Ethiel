@@ -31,3 +31,7 @@ clean:
 build/diagnose-sft: tests/diagnose-sft.cpp $(COMMON) $(HEADERS)
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/diagnose-sft.cpp $(COMMON) $(LDLIBS) -o $@
+
+build/audit-sft: tests/audit-sft.cpp $(COMMON) $(HEADERS)
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/audit-sft.cpp $(COMMON) $(LDLIBS) -o $@

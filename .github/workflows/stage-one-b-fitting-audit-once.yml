@@ -1,0 +1,53 @@
+name: Step 2 follow-up - audit labels, gradients and the dense control
+on:
+  push:
+    branches: [arena/3ae032a1-ethiel]
+    paths: [.github/workflows/stage-one-b-fitting-audit-once.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        id: prior
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51655647891
+          name: ethiel-step2-fitting-probe-report
+          path: ${{ runner.temp }}/prior-fitting-probe
+      - name: Build native CPU audit tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev
+          make -j2 BLAS=1 build/ethiel build/diagnose-sft build/audit-sft
+          npm ci --ignore-scripts --prefix scripts/hub
+      - name: Audit pinned inputs and run the disposable dense control
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          PRIOR_OUTCOME: ${{ steps.prior.outcome }}
+        run: |
+          if [ "$PRIOR_OUTCOME" = success ]; then
+            export ETHIEL_STEP2_REPORT="$RUNNER_TEMP/prior-fitting-probe"
+          fi
+          node scripts/hub/audit-stage-one-b-fitting.mjs "$RUNNER_TEMP/fitting-audit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ethiel-fitting-audit-report
+          path: |
+            ${{ runner.temp }}/fitting-audit/audit.json
+            ${{ runner.temp }}/fitting-audit/dense-updates.log
+          if-no-files-found: warn

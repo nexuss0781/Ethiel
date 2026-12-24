@@ -5,34 +5,13 @@ import {performance} from 'node:perf_hooks';
 import {join} from 'node:path';
 import {Hub} from './transport.mjs';
 import {check,datasetInfo,fileFacts,verifyLocalFile} from './dataset-metadata.mjs';
-import {squadUserPrompt} from './prepare-language-coherence.mjs';
+import {data,escape,norm} from './fitting-fixture.mjs';
 
 const repo='Nexuss0781/ethiel', baseRev='4c752474e7c864ab504fbb9d48f7a2a7e4d68cbd';
 const basePrefix='runs/wikipedia-en-moe-stage01b-coherence/pretrain/round-0024';
 const baseSha='ea5ba75e1e8d17779a23b43e86aa82faab7582daa2333df59664b3f8815311f1';
 const tokRev='284e1a77adb63b736c96967647930e9e45ea9a12', config='configs/stage-one-b-fitting-probe.conf';
 const bin='./build/ethiel', out=process.argv[2], max=256, interval=32, threshold=30, maxNew=16, hardSeconds=1440;
-const data=[];
-const add=(group,prompt,reference)=>data.push({id:`f${String(data.length+1).padStart(2,'0')}`,group,prompt,reference});
-const qa=(group,passage,question,reference)=>add(group,squadUserPrompt(passage,question),reference);
-for(const [a,b,p,q] of [
-  ['red','blue','The scarf is {}.','What color is the scarf?'],['Lima','Oslo','Mina flew to {}.','Where did Mina fly?'],
-  ['Milo','Nora','{} fed the cat.','Who fed the cat?'],['desk','shelf','The keys are on the {}.','Where are the keys?'],
-]) for(const answer of [a,b]) qa('entity',p.replace('{}',answer),q,answer);
-for(const [a,b,p,q] of [
-  ['2','5','There are {} pens in the box.','How many pens are in the box?'],['7','4','Bo picked {} apples.','How many apples did Bo pick?'],
-  ['3','8','Room {} is open.','Which room is open?'],['2010','2014','The school opened in {}.','What year did the school open?'],
-]) for(const answer of [a,b]) qa('numeric',p.replace('{}',answer),q,answer);
-for(const word of ['lantern','copper','maple','orange']) add('instruction',`Reply with only this word: ${word}`,word);
-for(const number of ['11','24','36','59']) add('instruction',`Write the number ${number} and nothing else.`,number);
-for(const [p,q] of [
-  ['Mina wore a red scarf.','What city was Mina born in?'],['Bo ate an apple.','What color was the apple?'],
-  ['The bus stopped at the park.','What time did it stop?'],['Lina found an old book.','Who wrote the book?'],
-  ['The dog slept by the door.','What is the name of the dog?'],['The school opened in July.','In what year did it open?'],
-  ['Ada bought new shoes.','How much did the shoes cost?'],['Omar will take a trip.','Where will Omar go?'],
-]) add('unanswerable',`Read the passage. If the answer is missing, reply Not stated.\n\nPassage: ${p}\n\nQuestion: ${q}`,'Not stated.');
-const norm=s=>s.normalize('NFC').trim(); // Exact casing and punctuation after trimming surrounding whitespace only.
-const escape=s=>s.replace(/[\\\r\n\t]/g,c=>({'\\':'\\\\','\r':'\\r','\n':'\\n','\t':'\\t'}[c]));
 const announce=(title,x)=>console.log(`::notice title=${title}::${JSON.stringify(x).replace(/%/g,'%25')}`);
 const run=(cmd,args,more={})=>execFileSync(cmd,args,{encoding:'utf8',stdio:['ignore','pipe','inherit'],timeout:240000,...more});
 const fields=s=>Object.fromEntries(s.trim().split(/\s+/).filter(t=>t.includes('=')).map(t=>t.split('=')));
