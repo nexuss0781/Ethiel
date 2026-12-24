@@ -1,4 +1,4 @@
-name: Step 1 - Compare seen and unseen SFT answer generation
+name: Step 1 - Compare seen and unseen SFT answer generation (matched edits)
 on:
   push:
     branches: [arena/3ae032a1-ethiel]

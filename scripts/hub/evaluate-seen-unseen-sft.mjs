@@ -27,16 +27,22 @@ function eligible(r) {
   return r.context.length<=1250 && r.answer.length<=60 && r.prompt===wrapper(r.context,r.question);
 }
 function alternate(r) {
-  // Only edit one unique four-digit year, not names, dates with multiple fields, or copied questions.
-  if(!/^(1[0-9]{3}|20[0-9]{2})$/.test(r.answer) || !/^(when|(?:in )?what year)\b/i.test(r.question)) return null;
-  if(references(r).some(a=>norm(a)!==r.answer)) return null;
-  const old=r.answer, pattern=new RegExp(`\\b${old}\\b`,'g');
-  if([...r.context.matchAll(pattern)].length!==1 || r.question.includes(old)) return null;
-  const next=String(Number(old)+3);
-  if(r.context.includes(next) || r.question.includes(next)) return null;
-  const prompt=wrapper(r.context.replace(pattern,next),r.question);
+  // Use a unique literal span and preserve the question. Require test aliases to refer to that span.
+  const old=r.answer, q=r.question.trim();
+  let type, next;
+  if(/^(1[0-9]{3}|20[0-9]{2})$/.test(old)) {type='year';next=String(Number(old)+3);}
+  else if(/^how many\b/i.test(q) && /^[2-9][0-9]?$/.test(old)) {type='count';next=String(Number(old)+3);}
+  else if(/^[A-Z][\p{L}.'’ -]{2,42}$/u.test(old) && /^who\b/i.test(q)) {type='person';next='Ari Vale';}
+  else if(/^[A-Z][\p{L}.'’ -]{2,42}$/u.test(old) && /^where\b/i.test(q)) {type='place';next='Riverton';}
+  else return null;
+  const literal=old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const pattern=new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`,'gu');
+  const context=r.context.normalize('NFC');
+  if([...context.matchAll(pattern)].length!==1 || norm(q).includes(norm(old)) || norm(context).includes(norm(next)) || norm(q).includes(norm(next))) return null;
+  if(references(r).some(a=>!norm(a).includes(norm(old)) && !norm(old).includes(norm(a)))) return null;
+  const prompt=wrapper(context.replace(pattern,next),r.question);
   check(prompt!==r.prompt && prompt.replace(next,old)===r.prompt,'Counterfactual changed more than one item');
-  return {prompt,references:[next],oldAnswer:old};
+  return {prompt,references:[next],oldAnswer:old,editType:type};
 }
 function pick(seen,unseen) {
   check(seen.length===2000 && unseen.length===80,'Unexpected SQuAD role counts');
@@ -44,21 +50,26 @@ function pick(seen,unseen) {
   const trainPrompts=new Set(seen.map(r=>r.prompt));
   check(unseen.every(r=>!trainGroups.has(r.group) && !trainPrompts.has(r.prompt)), 'SQuAD holdout overlaps SFT training');
   const left=seen.filter(eligible).sort(byHash), right=unseen.filter(eligible).sort(byHash), pairs=[];
-  const used=new Set(), buckets=[['year',4,r=>Boolean(alternate(r))],['who',2,r=>/^who\b/i.test(r.question)],
-    ['where',2,r=>/^where\b/i.test(r.question)],['what',2,r=>/^what\b/i.test(r.question)&&!alternate(r)]];
+  const edits=new Map([...left,...right].map(r=>[ident(r),alternate(r)]));
+  const used=new Set(), buckets=[['editable',4,r=>Boolean(edits.get(ident(r)))],['who',2,r=>/^who\b/i.test(r.question)],
+    ['where',2,r=>/^where\b/i.test(r.question)],['what',2,r=>/^what\b/i.test(r.question)],['other',2,r=>! /^(who|where|what)\b/i.test(r.question)]];
   for(const [type,max,condition] of buckets) {
     let count=0;
     for(const b of right.filter(condition)) {
       if(count>=max || used.has(ident(b))) continue;
       const distance=a=>Math.abs(a.context.length-b.context.length)+3*Math.abs(a.answer.length-b.answer.length);
-      const a=left.filter(a=>condition(a)&&!used.has(ident(a))&&!matches(a,b)&&norm(a.answer)!==norm(b.answer))
+      const a=left.filter(a=>condition(a)&&!used.has(ident(a))&&!matches(a,b)&&norm(a.answer)!==norm(b.answer)&&
+        (type!=='editable'||edits.get(ident(a)).editType===edits.get(ident(b)).editType))
         .sort((x,y)=>distance(x)-distance(y)||byHash(x,y))[0];
       if(!a) continue;
       used.add(ident(a)); used.add(ident(b)); ++count;
       pairs.push({type,seen:a,unseen:b});
     }
   }
-  check(pairs.length>=6 && pairs.filter(p=>p.type==='year').length>=2,'Too few matched or safely editable prompts');
+  const counts={eligibleSeen:left.length,eligibleUnseen:right.length,editableSeen:left.filter(r=>edits.get(ident(r))).length,
+    editableUnseen:right.filter(r=>edits.get(ident(r))).length,pairs:pairs.length,editablePairs:pairs.filter(p=>p.type==='editable').length};
+  announce('Seen vs unseen selection audit',counts);
+  check(counts.pairs>=6 && counts.editablePairs>=2,'Too few matched or safely editable prompts');
   return pairs;
 }
 let phase='initialize';
@@ -86,7 +97,7 @@ try {
   for(const [i,p] of pairs.entries()) for(const role of ['seen','unseen']) {
     const row=p[role], id=`p${i+1}-${role}`, refs=references(row);
     items[id]={role,pair:i+1,type:p.type,prompt:row.prompt,references:refs,source:{split:row.role,path:row.path,index:row.index}};
-    if(p.type==='year') {
+    if(p.type==='editable') {
       const cf=alternate(row);
       check(cf && !allOriginals.has(cf.prompt),'Invalid or known counterfactual input');
       items[`${id}-edited`]={...items[id],...cf,originalId:id};
@@ -132,9 +143,9 @@ try {
       cacheMaxDelta:Math.max(...all.map(r=>r[w].cacheDelta))};
   }
   const report={protocol:'ethiel.sft-seen-unseen.v1',prepared,revisions,splitFacts:facts,source:manifest.sources.squad,
-    matchedPairs:pairs.length,editableYearPairs:pairs.filter(p=>p.type==='year').length,decoding:{maxNew:32,temperature:[0,0.7,0.7],seeds:[42,42,137],topK:30,topP:0.9},metrics,items};
+    matchedPairs:pairs.length,editablePairs:pairs.filter(p=>p.type==='editable').length,decoding:{maxNew:32,temperature:[0,0.7,0.7],seeds:[42,42,137],topK:30,topP:0.9},metrics,items};
   await writeFile(join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
-  announce('Seen vs unseen verified split coverage',{train:facts.train,test:facts.test,matchedPairs:report.matchedPairs,editableYearPairs:report.editableYearPairs});
+  announce('Seen vs unseen verified split coverage',{train:facts.train,test:facts.test,matchedPairs:report.matchedPairs,editablePairs:report.editablePairs});
   for(const [w,summary] of Object.entries(metrics)) announce(`Seen vs unseen ${w} results`,summary);
   for(const id of ['p1-seen','p1-seen-edited','p1-unseen','p1-unseen-edited']) {
     const r=items[id]; announce('Seen vs unseen raw example',{id,references:r.references,base:r.base.answers,sft:r.sft.answers});
