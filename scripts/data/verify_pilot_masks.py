@@ -62,9 +62,17 @@ def verify_file(path, data, phase, context):
         expect(verify(path, phase, context) == (data['records'], data['targets']), f'{path.name} manifest count mismatch')
 
 
-def main(root):
+def main(root, lock_path=None):
+    lock = json.loads(lock_path.read_text()) if lock_path else None
+    if lock_path is not None:
+        expect(isinstance(lock, dict) and lock.get('schema') == 'ethiel.pilot-lock.v1', 'wrong lock schema')
     for name, phase, context, prefix in [('pretraining', 1, 256, ''), ('sft', 2, 512, 'sft-')]:
-        manifest = json.loads((root / f'{name}-pilot-manifest.json').read_text())
+        manifest_path = root / f'{name}-pilot-manifest.json'
+        manifest = json.loads(manifest_path.read_text())
+        if lock is not None:
+            with manifest_path.open('rb') as stream:
+                expect(file_digest(stream, 'sha256').hexdigest() == lock[f'{name}ManifestSha256'],
+                       f'{name} manifest differs from the frozen lock')
         expect(set(manifest['files']) == {'train', 'validation', 'test'} | ({'tokenizer'} if phase == 1 else set()),
                f'{name} missing or unexpected artifact')
         for key, data in manifest['files'].items():
@@ -77,10 +85,14 @@ def main(root):
             for ctx, data in variants.items():
                 expect(all(data[k] == ref[k] for k in ('targets', 'selectionSha256')), 'validation variant changed membership')
                 verify_file(root / f'validation-{ctx}.ethdata', data, phase, int(ctx))
+    if lock is not None:
+        print('Both prepared manifests match the frozen pilot lock.')
     print('::notice::Independently verified all native pretraining and SFT masks and manifest totals.')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    main(parser.parse_args().directory)
+    parser.add_argument('--lock', type=Path, help='require the exact frozen audit manifests before readback')
+    args = parser.parse_args()
+    main(args.directory, args.lock)
