@@ -6,9 +6,21 @@ cache=${ETHIEL_CHAT_CACHE:-"$root/run/smollm2-cpu"}
 tag=b13710
 runtime="llama-${tag}-bin-ubuntu-x64.tar.gz"
 runtime_sha=6ba5cdcfdaba4168a839c376a87619314eaa0fa2722d8e2653572556d8387c1c
-model_revision=09816acd5d99df7be770d85ea30822623dab342c
-model=SmolLM2-135M-Instruct-Q8_0.gguf
-model_sha=5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+variant=${ETHIEL_CHAT_VARIANT:-135m}
+case "$variant" in
+  135m)
+    size=135M; quant=Q8_0; model_revision=09816acd5d99df7be770d85ea30822623dab342c
+    model_sha=5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83 ;;
+  360m)
+    size=360M; quant=Q8_0; model_revision=7be6f65f1db715fe5dc5a4634c0d459b4eed42ec
+    model_sha=c004ac34cce45e03e4452bca472535bc371fcb0d07ae560bba2c57ce4a284b7b ;;
+  1.7b)
+    size=1.7B; quant=Q5_K_M; model_revision=1f03464768bfcc0319fc50da8ff5fb20b6417ba2
+    model_sha=401022fb56129a2906165e92afd816c70fa91063aecf490701f097c0fb0264e0 ;;
+  *) printf 'ETHIEL_CHAT_VARIANT must be 135m, 360m, or 1.7b.\n' >&2; exit 2 ;;
+esac
+upstream="SmolLM2-$size-Instruct"
+model="$upstream-$quant.gguf"
 host=${ETHIEL_CHAT_HOST:-127.0.0.1}
 port=${ETHIEL_CHAT_PORT:-8080}
 threads=${ETHIEL_CHAT_THREADS:-2}
@@ -52,7 +64,7 @@ if [[ -z $server ]]; then
   server=$(find "$packed" -type f -name llama-server -perm -u+x -print -quit)
 fi
 if [[ ! -x $server || -d $server ]]; then printf 'The llama-server executable is unavailable.\n' >&2; exit 1; fi
-checked_download "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/$model_revision/$model" "$cache/$model" "$model_sha"
+checked_download "https://huggingface.co/bartowski/$upstream-GGUF/resolve/$model_revision/$model" "$cache/$model" "$model_sha"
 if [[ $mode == setup ]]; then printf 'Verified GGUF: %s\nCPU runtime: %s\n' "$cache/$model" "$server"; exit 0; fi
 if [[ $host != 127.0.0.1 && $host != localhost && $host != ::1 ]]; then
   printf 'Warning: this is an unauthenticated local demo. Only expose it behind trusted access controls.\n' >&2
@@ -60,5 +72,5 @@ fi
 rm -rf -- "$scratch"
 trap - EXIT
 # Use the model's embedded role template. Keep requests and generated text local.
-exec "$server" --model "$cache/$model" --alias ethiel-smollm2 --host "$host" --port "$port" \
+exec "$server" --model "$cache/$model" --alias "ethiel-smollm2-$variant" --host "$host" --port "$port" \
   --n-gpu-layers 0 --threads "$threads" --ctx-size "$ctx" --parallel 1 --n-predict 192 --jinja

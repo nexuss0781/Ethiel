@@ -12,6 +12,8 @@ from urllib.request import Request, urlopen
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default='http://127.0.0.1:8080')
+    parser.add_argument('--variant', choices=('135m', '360m', '1.7b'), default='135m')
+    parser.add_argument('--observe', action='store_true', help='Report quality misses without failing the transport smoke')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     url = args.url.rstrip('/')
@@ -31,7 +33,7 @@ def main():
         if time.monotonic() > deadline:
             raise RuntimeError('Native CPU server never became ready')
         time.sleep(1)
-    model = 'ethiel-smollm2'
+    model = 'ethiel-smollm2-' + args.variant
     if model not in {item['id'] for item in request('/v1/models')['data']}:
         raise RuntimeError('Unexpected model alias')
     report = {'model': model, 'greedy': True, 'cases': []}
@@ -88,14 +90,16 @@ def main():
                          'clean_replies': sum(c['clean'] for c in report['cases']),
                          'stopped': sum(c['stop'] == 'stop' for c in report['cases']), 'total': len(report['cases'])}
     report['summary']['basic_chat_pass'] = english == 3 and report['summary']['clean_replies'] == len(report['cases'])
+    report['summary']['conversation_pass'] = (report['summary']['basic_chat_pass'] and sum(results) == 2 and
+                                              report['summary']['name_recall'] and report['summary']['name_correction'])
     save()
     payload = json.dumps(report['summary']).replace('%', '%25')
-    print(f'::notice title=SmolLM2 real CPU chat::{payload}')
+    print(f'::notice title=SmolLM2 {args.variant} real CPU chat::{payload}')
     for name in ('greeting', 'explain', 'write', 'name-recall', 'name-updated'):
         case = next(c for c in report['cases'] if c['id'] == name)
         result = json.dumps(case).replace('%', '%25')
         print(f'::notice title=Generated English response::{result}')
-    return 0 if report['summary']['basic_chat_pass'] else 1
+    return 0 if args.observe or report['summary']['conversation_pass'] else 1
 
 
 if __name__ == '__main__':

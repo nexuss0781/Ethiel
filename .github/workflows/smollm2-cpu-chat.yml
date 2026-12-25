@@ -11,6 +11,12 @@ jobs:
   live-cpu:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [135m, 360m, 1.7b]
+    env:
+      ETHIEL_CHAT_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,20 +27,17 @@ jobs:
         run: |
           export ETHIEL_CHAT_OFFLINE=1
           bash scripts/chat/smollm2-cpu.sh serve > "$RUNNER_TEMP/smollm2-server.log" 2>&1 &
-          export server=$!
+          server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
-          curl_frontpage() {
-            curl --fail --silent http://127.0.0.1:8080/ -o "$RUNNER_TEMP/smollm2-ui.html"
-            test -s "$RUNNER_TEMP/smollm2-ui.html"
-          }
-          python3 scripts/chat/smoke.py --out "$RUNNER_TEMP/smollm2-chat.json"
-          curl_frontpage
+          python3 scripts/chat/smoke.py --variant "$ETHIEL_CHAT_VARIANT" --observe --out "$RUNNER_TEMP/smollm2-chat.json"
+          curl --fail --silent http://127.0.0.1:8080/ -o "$RUNNER_TEMP/smollm2-ui.html"
+          test -s "$RUNNER_TEMP/smollm2-ui.html"
       - name: Server failure diagnostics
         if: failure()
         run: tail -50 "$RUNNER_TEMP/smollm2-server.log" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smollm2-cpu-chat-evidence
+          name: smollm2-${{ matrix.variant }}-cpu-chat-evidence
           path: ${{ runner.temp }}/smollm2-chat.json
           if-no-files-found: warn
