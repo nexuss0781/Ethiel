@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify each serialized mask against the ETHDATA1 format and phase semantics."""
 import argparse
+from hashlib import file_digest
 import json
 from pathlib import Path
 from struct import unpack
@@ -56,10 +57,16 @@ def verify_turn(tokens, expected, pos, role):
 def main(root):
     for name, phase, context, prefix in [('pretraining', 1, 256, ''), ('sft', 2, 512, 'sft-')]:
         manifest = json.loads((root / f'{name}-pilot-manifest.json').read_text())
+        expect(set(manifest['files']) == {'train', 'validation', 'test'} | ({'tokenizer'} if phase == 1 else set()),
+               f'{name} missing or unexpected artifact')
         for key, data in manifest['files'].items():
+            path = root / ('tokenizer.ethtok' if key == 'tokenizer' else f'{prefix}{key}.ethdata')
+            with path.open('rb') as stream:
+                expect(path.stat().st_size == data['bytes'] and file_digest(stream, 'sha256').hexdigest() == data['sha256'],
+                       f'{name}/{key} artifact hash or size mismatch')
             if key == 'tokenizer':
                 continue
-            expect(verify(root / f'{prefix}{key}.ethdata', phase, context) == (data['records'], data['targets']),
+            expect(verify(path, phase, context) == (data['records'], data['targets']),
                    f'{name}/{key} manifest count mismatch')
     print('::notice::Independently verified all native pretraining and SFT masks and manifest totals.')
 

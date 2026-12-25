@@ -21,11 +21,12 @@ const keys=['train','validation','test'], report=[], chosen=Object.fromEntries(k
 const seen=new Set(), prefixes=new Set(), groups=new Map();
 const cap=plan.training_record_context;
 const clean=x=>typeof x==='string'?x.normalize('NFC').replace(/\s+/gu,' ').trim():'';
+const dialogue=x=>x.normalize('NFC').replace(/\r\n?/gu,'\n').trim();
 const words=x=>x.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g)??[];
 const hash=x=>digest('ethiel135-sft|42|'+x);
 const splitOf=x=>{const b=parseInt(hash(x).slice(0,8),16)%1000;return b<25?'test':b<50?'validation':'train';};
 const risky=/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\d[ .()-]*){10,15}\b|\b(?:password|api key)\s*[:=]\s*\S+/iu;
-const escape=x=>x.replace(/\\/g,'\\\\');
+const escape=x=>x.replace(/\\/g,'\\\\').replace(/\t/g,'\\t').replace(/\n/g,'\\n');
 const native=(args,input)=>execFileSync(bin,args,{input,encoding:'utf8',stdio:[input===undefined?'ignore':'pipe','pipe','inherit'],maxBuffer:64*1024*1024});
 function screened(value) {
   const tokens=words(value);
@@ -67,7 +68,7 @@ for(const [i,source] of plan.sources.entries()) {
         if(!isSquad&&!source.source_allowlist.includes(row.source)){++stats.unclassified;continue;}
         const rowInfo=isSquad?squad(row):{turns:row.messages,missing:false};
         if(!rowInfo||!checkRoles(rowInfo.turns)||rowInfo.turns.length>10){++stats.invalid;continue;}
-        const turns=rowInfo.turns.map(t=>({role:t.role,content:clean(t.content)}));
+        const turns=rowInfo.turns.map(t=>({role:t.role,content:dialogue(t.content)}));
         if(!checkRoles(turns)||turns.some(t=>t.content.length>6000)){++stats.invalid;continue;}
         const first=turns.find(t=>t.role==='user').content;
         const all=turns.map(t=>t.content);
@@ -80,26 +81,24 @@ for(const [i,source] of plan.sources.entries()) {
         if(seen.has(h)||(!isSquad&&prefixes.has(prefix))){++stats.duplicate;continue;}
         if(split==='train'?stats.splits.train.targets>=quota-256:stats.splits[split].records>=96)continue;
         const line=turns.map(t=>t.role+':'+escape(t.content)).join('\t');
-        candidates.push({line,h,prefix,split,origin:isSquad?'SQuAD2':row.source,file:f.path,row:start+j,missing:rowInfo.missing,assistant:turns.filter(t=>t.role==='assistant').map(t=>t.content)});
+        candidates.push({line,h,prefix,split,origin:isSquad?'SQuAD2':row.source,file:f.path,row:start+j,missing:rowInfo.missing,assistantTurns:turns.filter(t=>t.role==='assistant').length});
       }
       if(!candidates.length)continue;
-      const selected=new Set(native(['filter-sft','--tokenizer',tokenizer,'--context',String(cap)],candidates.map(r=>r.line).join('\n')+'\n').trimEnd().split('\n'));
-      const surviving=candidates.filter(r=>selected.has(r.line)); stats.context+=candidates.length-surviving.length;
-      if(!surviving.length)continue;
-      const targets=native(['pretrain-lengths','--tokenizer',tokenizer],surviving.flatMap(r=>r.assistant).join('\n')+'\n').trimEnd().split('\n').map(Number);
-      let offset=0;
-      for(const row of surviving) {
-        let len=0;
-        for(const _ of row.assistant){const x=targets[offset++];check(Number.isInteger(x)&&x>0,'Invalid assistant target count');len+=x;}
+      const targets=native(['filter-sft','--tokenizer',tokenizer,'--context',String(cap),'--target-counts','1'],
+        candidates.map(r=>r.line).join('\n')+'\n').trimEnd().split('\n').map(Number);
+      check(targets.length===candidates.length,'Native SFT counts do not match candidate rows');
+      for(const [k,row] of candidates.entries()) {
+        const len=targets[k];
+        check(Number.isSafeInteger(len)&&len>=0,'Invalid native assistant target count');
+        if(!len){++stats.context;continue;}
         if(seen.has(row.h)||(!isSquad&&prefixes.has(row.prefix))){++stats.duplicate;continue;}
         const s=stats.splits[row.split];
         if(row.split==='train'?s.targets+len>quota:s.records>=96)continue;
         if(row.missing&&s.abstentions+1>Math.floor((s.records+1)*.25)){++stats.blockedAbstentions;continue;}
         check(!groups.has(row.prefix)||groups.get(row.prefix)===row.split,'SFT family crossed splits');
         groups.set(row.prefix,row.split);seen.add(row.h);prefixes.add(row.prefix);
-        chosen[row.split].push(row); s.targets+=len;++s.records;if(row.missing)++s.abstentions;if(row.assistant.length>1)++s.multiturn;
+        chosen[row.split].push(row); s.targets+=len;++s.records;if(row.missing)++s.abstentions;if(row.assistantTurns>1)++s.multiturn;
       }
-      check(offset===targets.length,'Some assistant lengths were not reconciled');
     }
   }
   check(complete(),`SFT source ${i} failed quotas: ${JSON.stringify(stats.splits)}`);
@@ -112,7 +111,7 @@ for(const split of keys) {
   native(['prepare','--phase','sft','--input','-','--tokenizer',tokenizer,'--context',String(cap),'--out',file],data.map(r=>r.line).join('\n')+'\n');
   const info=datasetInfo(bin,tokenizer,file);
   check(info.targets===report.reduce((n,r)=>n+r.splits[split].targets,0)&&info.records===data.length,'SFT target/mask count mismatch');
-  files[split]={...await fileFacts(file),...info,selectionSha256:digest(data.map(({line,assistant,...entry})=>JSON.stringify(entry)).join('\n'))};
+  files[split]={...await fileFacts(file),...info,selectionSha256:digest(data.map(({line,...entry})=>JSON.stringify(entry)).join('\n'))};
   console.log(`::notice::Native SFT ${split}: ${info.records} conversations, ${info.targets} assistant/EOT targets.`);
 }
 await writeFile(join(out,'sft-pilot-manifest.json'),JSON.stringify({schema:'ethiel.sft-pilot.v1',status:'prepared-no-optimizer',sources:report,files,
