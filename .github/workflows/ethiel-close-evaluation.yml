@@ -1,0 +1,81 @@
+name: Verify and record Ethiel Step 1
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-close-evaluation.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: ethiel-step-one-record-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      REFERENCE_RUN_ID: '51765485317'
+      PRIVATE_SEAL_RUN_ID: '51765525247'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Wait for the fixed reference run and verify the private-seal evidence
+        run: |
+          set -euo pipefail
+          seal=$(gh run view "$PRIVATE_SEAL_RUN_ID" --json conclusion --jq .conclusion)
+          [[ "$seal" == success ]]
+          while true; do
+            state=$(gh run view "$REFERENCE_RUN_ID" --json status,conclusion)
+            if [[ $(jq -r .status <<< "$state") == completed ]]; then
+              [[ $(jq -r .conclusion <<< "$state") == success ]]
+              break
+            fi
+            sleep 90
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.REFERENCE_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ethiel-reference-results
+          merge-multiple: true
+      - name: Verify all 34 cells and record the completed checklist gate
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" == arena/3ae032a1-ethiel ]]
+          git fetch origin "$GITHUB_REF_NAME"
+          git reset --hard FETCH_HEAD
+          # Accept scores only against the exact evaluation manifest and sealed commitment
+          # on the finalization workflow's revision, even if unrelated commits landed later.
+          git diff --exit-code "$GITHUB_SHA" HEAD -- configs/smollm2-shaped-english-eval.json configs/ethiel-final-eval-commitment.json scripts/eval/scorecard.py scripts/eval/reference.py
+          protocol_sha=$(gh run view "$REFERENCE_RUN_ID" --json headSha --jq .headSha)
+          [[ "$protocol_sha" =~ ^[0-9a-f]{40}$ ]]
+          git diff --exit-code "$protocol_sha" HEAD -- configs/smollm2-shaped-english-eval.json scripts/eval/reference.py
+          {
+            printf '# Ethiel same-protocol CPU reference scorecard\n\n'
+            printf '[Verified reference run](https://github.com/%s/actions/runs/%s). Percent except MT-Bench, which is out of 10 using the local judge. None of these scores are from Ethiel-trained weights.\n' "$GITHUB_REPOSITORY" "$REFERENCE_RUN_ID"
+            python3 scripts/eval/scorecard.py "$RUNNER_TEMP/ethiel-reference-results"
+          } > docs/ethiel-cpu-reference-scorecard.md
+          cat docs/ethiel-cpu-reference-scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('docs/conversational-training-todos.md')
+          text = path.read_text()
+          old = '1. [ ] **Freeze benchmarks and validation.**'
+          if text.count(old) != 1:
+              raise SystemExit('Expected exactly one pending evaluation gate.')
+          paragraphs = text.split('\n\n')
+          idx = next(i for i,p in enumerate(paragraphs) if p.startswith('**In progress: freeze the evaluation.**'))
+          paragraphs[idx] = ('**Next up: prepare and audit the training data.** Step 1 is complete: all 34 '
+                             'reference cells are verified in the [CPU scorecard](ethiel-cpu-reference-scorecard.md), '
+                             'and the [final conversation packet](../configs/ethiel-final-eval-commitment.json) is '
+                             'sealed under private custody. No Ethiel training has started.')
+          path.write_text('\n\n'.join(paragraphs).replace(old, old.replace('[ ]', '[x]'), 1))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/ethiel-cpu-reference-scorecard.md docs/conversational-training-todos.md
+          git diff --cached --check
+          git commit -m 'Verify reference scorecard and close evaluation freeze'
+          git push origin HEAD:refs/heads/arena/3ae032a1-ethiel
