@@ -22,8 +22,11 @@ jobs:
           persist-credentials: false
       - id: matrix
         env:
-          SMOKE: ${{ ((github.event_name == 'push' && !(github.ref == 'refs/heads/arena/3ae032a1-ethiel' && github.event.head_commit.message == 'Launch frozen Ethiel CPU reference scorecard')) || inputs.smoke) && '1' || '0' }}
+          SMOKE: ${{ (github.event_name == 'push' || inputs.smoke) && '1' || '0' }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/arena/3ae032a1-ethiel && $(git log -1 --format=%s) == 'Launch frozen Ethiel CPU reference scorecard' ]]; then
+            export SMOKE=0
+          fi
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
           c=json.load(open('configs/smollm2-shaped-english-eval.json'))
