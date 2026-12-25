@@ -1,0 +1,29 @@
+name: Build Ethiel and rehydrate locked pretraining data
+description: Verify and reconstruct the pinned native English pretraining inputs without a Hub credential.
+inputs:
+  actions-token:
+    description: Read-only repository Actions token for the frozen public exclusions artifact
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - uses: actions/download-artifact@v4
+      with:
+        name: ethiel-135m-public-exclusions
+        run-id: '51835480846'
+        github-token: ${{ inputs.actions-token }}
+        path: exclusions
+    - shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq libopenblas-dev age
+        npm ci --ignore-scripts --prefix scripts/hub
+        make -j2 build/ethiel BLAS=1
+    - shell: bash
+      env:
+        LC_ALL: C.UTF-8
+      run: node scripts/hub/prepare-ethiel135-pretrain.mjs prepared exclusions
