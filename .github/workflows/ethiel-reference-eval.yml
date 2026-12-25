@@ -14,6 +14,7 @@ on:
         default: ''
 permissions:
   contents: read
+  actions: read
 jobs:
   cells:
     runs-on: ubuntu-24.04

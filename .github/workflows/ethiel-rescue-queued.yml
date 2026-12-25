@@ -27,6 +27,7 @@ jobs:
           if [[ $(jq -r .status <<< "$run") != completed ]]; then
             gh run cancel "$RETIRED_RUN"
           fi
+  # This call reads the active run job list and selects only cells not yet running.
   queued-cells:
     uses: ./.github/workflows/ethiel-reference-eval.yml
     with:
