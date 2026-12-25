@@ -58,7 +58,13 @@
         "config": "default",
         "split": "train",
         "percent": 60,
-        "purpose": "Small-model English dialogue, rewriting, summaries and short instruction following. Retain useful genuine multi-turn rows."
+        "purpose": "Small-model English dialogue, rewriting, summaries and short instruction following. Retain useful genuine multi-turn rows.",
+        "source_allowlist": [
+          "smol-magpie-ultra-short",
+          "smollm-rewrite-30k",
+          "smol-summarize-20k"
+        ],
+        "subset_provenance": "Publisher-created synthetic labels documented in Smol-SmolTalk/SmolTalk; exclude unrelated upstream aggregations from this pilot."
       },
       {
         "dataset": "allenai/tulu-3-sft-mixture",

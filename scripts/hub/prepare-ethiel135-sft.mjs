@@ -46,7 +46,7 @@ function squad(row) {
     missing:!a.text.length,title,question:q};
 }
 for(const [i,source] of plan.sources.entries()) {
-  const listing=await inventory(source,i+3), isTulu=i===1, isSquad=i===2;
+  const listing=await inventory(source,i+3), isSquad=i===2;
   check(listing.license,'Missing SFT repository license');
   const quota=plan.pilot_target_tokens*source.percent/100;
   const stats={source,license:listing.license,scanned:0,invalid:0,pii:0,overlap:0,duplicate:0,context:0,unclassified:0,wikiTitleOverlap:0,blockedAbstentions:0,
@@ -57,14 +57,14 @@ for(const [i,source] of plan.sources.entries()) {
     const read=await reader(source,f,i+3), stride=1024;
     for(let start=0;start<read.rows&&!complete();start+=stride) {
       const stop=Math.min(start+stride,read.rows), fields=isSquad?['title','context','question','answers']:['source','messages'];
-      if(isTulu) {
+      if(!isSquad) {
         const origin=await read.read(start,stop,['source']);
         if(!origin.some(x=>source.source_allowlist.includes(x.source))) {stats.unclassified+=origin.length;continue;}
       }
       const chunk=await read.read(start,stop,fields), candidates=[];
       for(const [j,row] of chunk.entries()) {
         ++stats.scanned;
-        if(isTulu&&!source.source_allowlist.includes(row.source)){++stats.unclassified;continue;}
+        if(!isSquad&&!source.source_allowlist.includes(row.source)){++stats.unclassified;continue;}
         const rowInfo=isSquad?squad(row):{turns:row.messages,missing:false};
         if(!rowInfo||!checkRoles(rowInfo.turns)||rowInfo.turns.length>10){++stats.invalid;continue;}
         const turns=rowInfo.turns.map(t=>({role:t.role,content:clean(t.content)}));

@@ -17,7 +17,7 @@ check(index.schema==='ethiel.public-exclusions.v1' && index.protocol==='ethiel-c
 const exclusion=new Set(rawIndex.trimEnd().split('\n'));
 check(exclusion.size===index.digests && Object.keys(index.rows_by_task).length>=12,'Exclusion index incomplete');
 await mkdir(out,{recursive:true});
-const seen=new Set(), anchors=new Set(), domains=new Map();
+const seen=new Set(), anchors=new Set(), domains=new Map(), templates=new Map();
 const suspected=/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\d[ .()-]*){10,15}\b/iu;
 const boilerplate=/cookie policy|accept all cookies|all rights reserved|subscribe to our newsletter/iu;
 const english=new Set('the of and to is in for that on was with as this it by are an be from or at have not'.split(' '));
@@ -47,10 +47,12 @@ for(const [i,src] of plan.sources.entries()) {
   for(const file of files.slice(0,64)) {
     if(audit.bytes>=byteCap && rows.validation.length>=20 && rows.test.length>=20) break;
     const read=await reader(src,file,i);
-    const fields=['text',...read.columns.filter(x=>['id','title','url','int_score','score'].includes(x))];
-    if(i===0) check(fields.includes('url') && (fields.includes('int_score')||fields.includes('score')),`FineWeb provenance fields missing; schema: ${read.columns.join(',')}`);
+    const fields=['text',...read.columns.filter(x=>['id','title','metadata','prompt','format','seed_data'].includes(x))];
+    if(i===0) check(fields.includes('metadata'),`FineWeb provenance fields missing; schema: ${read.columns.join(',')}`);
+    if(i===1) check(fields.includes('prompt') && fields.includes('format') && fields.includes('seed_data'),'Cosmopedia provenance fields missing');
     const blocks=Math.ceil(read.rows/640);
     const indices=[...new Set([0,1,2].map(j=>parseInt(rank(file.path+'|'+j).slice(0,8),16)%blocks))];
+    if(audit.files.length%8===0) console.log(`Source ${i}: projected file ${audit.files.length+1}, accepted ${audit.bytes} bytes so far.`);
     audit.files.push({path:file.path,contentSha256:file.contentSha256,blocks:indices});
     for(const b of indices) {
       if(audit.bytes>=byteCap && rows.validation.length>=20 && rows.test.length>=20) break;
@@ -64,22 +66,29 @@ for(const [i,src] of plan.sources.entries()) {
         if(suspected.test(text)||boilerplate.test(text)){++audit.rejected.piiOrBoilerplate;continue;}
         const words=wordList(text), common=words.filter(w=>english.has(w)).length;
         if(words.length<36||common<words.length*.11){++audit.rejected.english;continue;}
-        let domain='';
+        let domain='', promptKey='', template='';
         if(i===0) {
-          const score=Number(row.int_score??row.score);
-          try {domain=new URL(row.url).hostname.toLowerCase().replace(/^www\./,'');} catch {}
-          if(!domain||!Number.isFinite(score)||score<3){++audit.rejected.quality;continue;}
+          const score=Number(row.metadata?.int_score??row.metadata?.score);
+          try {domain=new URL(row.metadata?.url).hostname.toLowerCase().replace(/^www\./,'');} catch {}
+          if(!domain||row.metadata?.language!=='en'||Number(row.metadata?.language_score)<.8||!Number.isFinite(score)||score<3){++audit.rejected.quality;continue;}
           if((domains.get(domain)??0)+size>350000){++audit.rejected.domainCap;continue;}
+        }
+        if(i===1) {
+          if(typeof row.prompt!=='string'||!row.prompt.trim()||typeof row.format!=='string'||typeof row.seed_data!=='string'){++audit.rejected.quality;continue;}
+          promptKey=digest(canon(row.prompt));
+          template=digest(row.format+'|'+words.slice(0,12).join(' '));
+          if((templates.get(template)??0)>=12){++audit.rejected.quality;continue;}
         }
         if(i===2 && (row.id==null || typeof row.title!=='string' || !row.title.trim())){++audit.rejected.quality;continue;}
         const hash=digest(canon(text)), a=digest(words.slice(0,20).join(' ')), z=digest(words.slice(-20).join(' '));
         if(seen.has(hash)||anchors.has(a)||anchors.has(z)){++audit.rejected.duplicate;continue;}
         if(overlap(words)){++audit.rejected.publicOverlap;continue;}
-        const group=i===2?'wiki-title|'+canon(row.title):i===0?'web-domain|'+domain:'generated-prefix|'+a;
+        const group=i===2?'wiki-title|'+canon(row.title):i===0?'web-domain|'+domain:'generated-prompt|'+promptKey;
         const split=splitFor(group);
         if(split==='train' ? audit.bytes>=byteCap : rows[split].length>=96) continue;
         seen.add(hash);anchors.add(a);anchors.add(z);
         if(domain) domains.set(domain,(domains.get(domain)??0)+size);
+        if(template) templates.set(template,(templates.get(template)??0)+1);
         if(split==='train') audit.bytes+=size;
         rows[split].push({text,hash,group:digest(group),file:file.path,row:first+j});
       }
@@ -132,7 +141,7 @@ for(const split of safeKeys) {
     selectionSha256:digest(list.map(({text,...record})=>JSON.stringify(record)).join('\n'))};
   console.log(`::notice::Native pretraining ${split}: ${list.length} documents, ${actual.records} records, ${actual.targets} targets.`);
 }
-await writeFile(join(out,'wiki-groups.tmp'),[...new Set(safeKeys.flatMap(k=>selected[k].filter(r=>r.source==='20231101.en').map(r=>r.group)))].sort().join('\n')+'\n',{flag:'wx'});
+await writeFile(join(out,'wiki-groups.tmp'),[...new Set(safeKeys.flatMap(k=>all[2].rows[k].map(r=>r.group)))].sort().join('\n')+'\n',{flag:'wx'});
 const report={schema:'ethiel.pretrain-pilot.v1',status:'prepared-no-optimizer',mixtureSha256:digest(mixture),exclusionsSha256:index.sha256,
   vocab:config.target_vocab_entries,tokenizerTrainingMembershipSha256:digest(seedRows.map(r=>r.hash).join('\n')),sources:all.map(x=>x.audit),files,
   limitations:['English, PII and boilerplate are heuristic screens. Exact digests and prefix/suffix anchors do not detect every paraphrase.', 'Source-level license metadata is not a claim of permission to publicly redistribute the prepared content.']};
