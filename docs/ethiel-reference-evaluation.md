@@ -9,7 +9,7 @@ The [protocol manifest](../configs/smollm2-shaped-english-eval.json) pins the be
 - For likelihood tasks, score continuation log probabilities normalized by character count. For generative tasks, use greedy decoding, the recorded stops and limits, and the chosen task-specific match or IFEval verifier. No over-context prompt is silently truncated. Use the same explicit system text on both instruction references, formatted with each checkpoint's native template.
 - This is a **same-protocol Ethiel comparison**, not a claim to recover the upstream model-card numbers. HellaSwag uses the official Hub validation parquet, pinned by revision and hash, because the historical loader references a removed upstream GitHub file. The MMLU row is `cais/mmlu` cloze, not MMLU-Pro. IFEval reports all four rates; the local average is the mean of the strict prompt and strict instruction rates. MT-Bench uses the pinned local Qwen judge on the CPU with a schema-constrained 1–10 rating, so it is reported separately from published judge scores.
 
-[Full reference run (scores pending)](https://github.com/nexuss0781/Ethiel/actions/runs/51765485317) · [Smoke test](https://github.com/nexuss0781/Ethiel/actions/runs/51757975000) · [Verified Hugging Face attribution edit](https://github.com/nexuss0781/Ethiel/actions/runs/51757188336)
+**Step 1 complete:** [Frozen CPU reference scorecard (34 of 34)](ethiel-cpu-reference-scorecard.md) · [Successful final verification](https://github.com/nexuss0781/Ethiel/actions/runs/51821107631) · [Verified Hugging Face attribution edit](https://github.com/nexuss0781/Ethiel/actions/runs/51757188336). The protocol manifest and reference run artifacts remain unchanged for reproducibility.
 
 ## Conversational development and sealed final test
 
