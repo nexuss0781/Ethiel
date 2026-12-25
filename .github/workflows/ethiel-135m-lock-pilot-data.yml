@@ -1,0 +1,53 @@
+name: Lock double-checked Ethiel 135M data manifests
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-135m-lock-pilot-data.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASELINE_RUN: '51836095250'
+      VERIFIED_RUN: '51836558512'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require both known data-only workflows to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/3ae032a1-ethiel ]]
+          for run_id in "$BASELINE_RUN" "$VERIFIED_RUN"; do
+            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 20 --exit-status
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e --arg branch "$GITHUB_REF_NAME" '
+              .head_branch == $branch and .conclusion == "success" and .path == ".github/workflows/ethiel-135m-pretrain-data.yml"' > /dev/null
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-135m-pretraining-pilot-audit
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-135m-pilot-audit
+          run-id: ${{ env.VERIFIED_RUN }}
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Freeze hashes only after cross-run reproduction and quota checks
+        run: |
+          set -euo pipefail
+          python3 scripts/data/lock_pilot_manifests.py --baseline baseline --verified verified \
+            --baseline-run "$BASELINE_RUN" --verified-run "$VERIFIED_RUN" --out configs/ethiel-135m-pilot-lock.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add configs/ethiel-135m-pilot-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Freeze hash-verified native Ethiel pilot data'
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
