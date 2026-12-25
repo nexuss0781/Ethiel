@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - id: matrix
         env:
-          SMOKE: ${{ (github.event_name == 'push' || inputs.smoke) && '1' || '0' }}
+          SMOKE: ${{ ((github.event_name == 'push' && !(github.ref == 'refs/heads/arena/3ae032a1-ethiel' && github.event.head_commit.message == 'Launch frozen Ethiel CPU reference scorecard')) || inputs.smoke) && '1' || '0' }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
@@ -57,10 +57,10 @@ jobs:
           python-version: '3.11'
       - name: Install CPU-only evaluation dependencies
         run: |
-          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
-          pip install -r scripts/eval/requirements.txt
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
           pip check
-          python -m nltk.downloader punkt punkt_tab
+          python -c 'import nltk; assert all(nltk.download(x, quiet=True, raise_on_error=True) for x in ("punkt", "punkt_tab"))'
           git init "$RUNNER_TEMP/smollm"
           git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
           git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
