@@ -1,0 +1,118 @@
+name: Finish BBH on parallel frozen-config CPU shards
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-bbh-fine.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retire-duplicate-mmlu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Free CPU slots only after verifying both complete MMLU results
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ['GH_REPO']; names=set()
+          for r in (51765485317,51776472956):
+              data=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{r}/artifacts?per_page=100']))
+              names.update(a['name'] for a in data['artifacts'] if not a['expired'])
+          assert {'smollm2-base-mmlu_cloze','smollm2-instruct-mmlu_cloze'} <= names
+          PY
+          if [[ $(gh run view 51800573645 --repo "$GH_REPO" --json status --jq .status) != completed ]]; then
+            gh run cancel 51800573645 --repo "$GH_REPO"
+          fi
+  choose:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.select.outputs.shards }}
+      tasks: ${{ steps.select.outputs.tasks }}
+      needed: ${{ steps.select.outputs.needed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - id: select
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, subprocess
+          names=set()
+          for run in (51765485317,51776472956,51789858603):
+              reply=json.loads(subprocess.check_output(['gh','api',f'repos/{os.environ["GH_REPO"]}/actions/runs/{run}/artifacts?per_page=100']))
+              names.update(x['name'] for x in reply['artifacts'] if not x['expired'])
+          tasks=[{'task':'bbh'}] if 'smollm2-instruct-bbh' not in names else []
+          print('needed='+str(bool(tasks)).lower())
+          print('tasks='+json.dumps({'include':tasks},separators=(',',':')))
+          print('shards='+json.dumps({'include':[dict(t,part=i) for t in tasks for i in range(9)]},separators=(',',':')))
+          PY
+  shard:
+    needs: choose
+    if: needs.choose.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix: ${{ fromJSON(needs.choose.outputs.shards) }}
+    env:
+      TASK: ${{ matrix.task }}
+      PART: ${{ matrix.part }}
+      EVAL_THREADS: '4'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install frozen evaluation environment
+        run: |
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Score the fixed shard on CPU
+        run: python scripts/eval/shard_bbh_fine.py --reference smollm2-instruct --task "$TASK" --shard "$PART" --recipe-root "$RUNNER_TEMP/smollm" --out part.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smollm2-instruct-${{ matrix.task }}-part-${{ matrix.part }}
+          path: part.json
+          if-no-files-found: error
+  join:
+    needs: [choose, shard]
+    if: ${{ always() && needs.choose.outputs.needed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.choose.outputs.tasks) }}
+    env:
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: smollm2-instruct-${{ matrix.task }}-part-*
+          path: parts
+      - name: Verify all rows and assemble one complete cell
+        run: python3 scripts/eval/shard_bbh_fine.py --reference smollm2-instruct --task "$TASK" --parts parts --out "results/smollm2-instruct/$TASK.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smollm2-instruct-${{ matrix.task }}
+          path: results/
+          if-no-files-found: error

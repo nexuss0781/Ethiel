@@ -31,3 +31,17 @@ clean:
 build/diagnose-sft: tests/diagnose-sft.cpp $(COMMON) $(HEADERS)
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/diagnose-sft.cpp $(COMMON) $(LDLIBS) -o $@
+
+build/audit-sft: tests/audit-sft.cpp $(COMMON) $(HEADERS)
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/audit-sft.cpp $(COMMON) $(LDLIBS) -o $@
+
+build/fit-first-token-control: tests/fit-first-token-control.cpp $(COMMON) $(HEADERS)
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/fit-first-token-control.cpp $(COMMON) $(LDLIBS) -o $@
+
+.PHONY: chat chat-setup
+chat:
+	bash scripts/chat/smollm2-cpu.sh serve
+chat-setup:
+	bash scripts/chat/smollm2-cpu.sh setup

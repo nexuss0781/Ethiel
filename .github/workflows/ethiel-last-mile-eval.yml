@@ -1,0 +1,94 @@
+name: Shard the remaining long Ethiel reference tasks
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-last-mile-eval.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  choose:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.select.outputs.shards }}
+      tasks: ${{ steps.select.outputs.tasks }}
+      needed: ${{ steps.select.outputs.needed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - id: select
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, subprocess
+          names=set()
+          for run in (51765485317,51776472956):
+              reply=json.loads(subprocess.check_output(['gh','api',f'repos/{os.environ["GH_REPO"]}/actions/runs/{run}/artifacts?per_page=100']))
+              names.update(x['name'] for x in reply['artifacts'] if not x['expired'])
+          tasks=[{'task':t} for t in ('gsm8k','bbh') if f'smollm-instruct-{t}' not in names]
+          print('needed='+str(bool(tasks)).lower())
+          print('tasks='+json.dumps({'include':tasks},separators=(',',':')))
+          print('shards='+json.dumps({'include':[dict(t,part=i) for t in tasks for i in range(3)]},separators=(',',':')))
+          PY
+  shard:
+    needs: choose
+    if: needs.choose.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.choose.outputs.shards) }}
+    env:
+      TASK: ${{ matrix.task }}
+      PART: ${{ matrix.part }}
+      EVAL_THREADS: '4'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install frozen evaluation environment
+        run: |
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Score the fixed shard on CPU
+        run: python scripts/eval/shard_reference.py --reference smollm-instruct --task "$TASK" --shard "$PART" --recipe-root "$RUNNER_TEMP/smollm" --out part.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smollm-instruct-${{ matrix.task }}-part-${{ matrix.part }}
+          path: part.json
+          if-no-files-found: error
+  join:
+    needs: [choose, shard]
+    if: ${{ always() && needs.choose.outputs.needed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.choose.outputs.tasks) }}
+    env:
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: smollm-instruct-${{ matrix.task }}-part-*
+          path: parts
+      - name: Verify all rows and assemble one complete cell
+        run: python3 scripts/eval/shard_reference.py --reference smollm-instruct --task "$TASK" --parts parts --out "results/smollm-instruct/$TASK.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smollm-instruct-${{ matrix.task }}
+          path: results/
+          if-no-files-found: error

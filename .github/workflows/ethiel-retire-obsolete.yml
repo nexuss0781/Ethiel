@@ -1,0 +1,36 @@
+name: Cancel obsolete Ethiel reference runner
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-retire-obsolete.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Cancel only superseded runs; retain both score sources
+        shell: bash
+        run: |
+          cancel_exact() {
+            local id=$1 sha=$2 run
+            run=$(gh run view "$id" --repo "$GH_REPO" --json status,headBranch,headSha)
+            [[ $(jq -r .headBranch <<< "$run") == arena/3ae032a1-ethiel ]]
+            [[ $(jq -r .headSha <<< "$run") == "$sha" ]]
+            if [[ $(jq -r .status <<< "$run") != completed ]]; then
+              gh run cancel "$id" --repo "$GH_REPO"
+              echo "::notice::Cancellation requested for obsolete run $id"
+            fi
+          }
+          cancel_exact 51758290344 58da60cbc9c4a6a4bbc7fdaf8b26ac98a79987ce
+          cancel_exact 51776441422 030851bf868d28d00d425efb4e60fb00e1fb6cc6
+          # The finalizer has already verified and committed all 34 cells. These jobs
+          # would only produce duplicate results now, so reclaim their CPU slots.
+          [[ $(gh run view 51821107631 --repo "$GH_REPO" --json conclusion --jq .conclusion) == success ]]
+          cancel_exact 51765485317 5416962848a0b5293c6cb23ce4ce45e25b2d6bc9
+          cancel_exact 51821064678 86fe758047296dc1a51fde734f2e288592ca73a0

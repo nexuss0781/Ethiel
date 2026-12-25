@@ -1,0 +1,28 @@
+name: Index frozen public benchmarks for Ethiel data exclusions
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-135m-public-exclusions.yml']
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --retries 6 datasets==3.2.0 huggingface-hub==0.26.5 numpy==1.26.4 pyarrow==18.1.0 fsspec==2024.9.0
+      - run: python scripts/data/build_public_exclusions.py --out exclusions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-135m-public-exclusions
+          path: exclusions/
+          if-no-files-found: error

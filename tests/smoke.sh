@@ -16,6 +16,10 @@ for phase in pretrain sft; do
 done
 count=$("$b" pretrain-lengths "${t[@]}" < examples/pretrain.txt | awk '{sum+=$1} END {print sum}')
 "$b" dataset-info "${t[@]}" --data "$d/pretrain.ethdata" | grep -E " targets=$count "
+count=$("$b" filter-sft "${t[@]}" --context 64 --target-counts 1 < examples/sft.tsv | awk '{sum+=$1} END {print sum}')
+"$b" dataset-info "${t[@]}" --data "$d/sft.ethdata" | grep -E " targets=$count "
+printf '%s\t%s\n' 'user:List two items.' 'assistant:1. Salt\n2. Pepper' |
+    "$b" filter-sft "${t[@]}" --context 2 --target-counts 1 | grep -x 0
 p=("${t[@]}" --data "$d/pretrain.ethdata")
 v=(--val "$d/pretrain-val.ethdata" --eval-every 0 --log-every 0)
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --out "$d/pre.ethckpt"

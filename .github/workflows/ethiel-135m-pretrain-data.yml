@@ -1,0 +1,43 @@
+name: Prepare and verify Ethiel 135M pilot data
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-135m-pretrain-data.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    env:
+      LC_ALL: C.UTF-8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-135m-public-exclusions
+          run-id: '51835480846'
+          github-token: ${{ github.token }}
+          path: exclusions
+      - run: npm ci --ignore-scripts --prefix scripts/hub
+      - run: make -j4 build/ethiel && python3 tests/tokenizer-train-parity.py ./build/ethiel
+      - name: Curate, tokenize, and verify native pretraining splits without training weights
+        run: node scripts/hub/prepare-ethiel135-pretrain.mjs prepared exclusions
+      - name: Verify and assemble native SFT splits using the same tokenizer
+        run: node scripts/hub/prepare-ethiel135-sft.mjs prepared exclusions
+      - name: Independently verify every native mask
+        run: python3 scripts/data/verify_pilot_masks.py prepared
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ethiel-135m-pilot-audit
+          path: prepared/*pilot-manifest.json
+          retention-days: 30
+          if-no-files-found: error

@@ -1,0 +1,29 @@
+:root { color-scheme: dark; background: #111519; color: #ecf1f3; font: 16px/1.5 system-ui,sans-serif; --muted:#a6b1bc; --border:#333e48; --accent:#a4e8ca; }
+* { box-sizing:border-box; }
+body { margin:0; }
+header { display:flex; justify-content:space-between; align-items:center; padding:1rem max(1rem, calc((100vw - 800px)/2)); border-bottom:1px solid var(--border); background:#151c21; }
+.identity { display:flex; align-items:center; gap:.75rem; }
+.mark { display:grid; place-items:center; width:2.65rem; height:2.65rem; border-radius:.75rem; color:#102220; font-weight:800; background:var(--accent); }
+h1 { font-size:1.15rem; margin:0; }
+header p, #welcome p, .footnote, #notice, .bar { color:var(--muted); margin:0; }
+header p, .footnote, .bar, #notice { font-size:.875rem; }
+main { max-width:800px; margin:auto; padding:1rem; }
+.bar { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+.badge { color:var(--accent); padding:.1rem .5rem; border:1px solid var(--border); border-radius:1rem; white-space:nowrap; }
+#welcome { padding:clamp(2rem,8vh,5rem) 0 2rem; }
+h2 { margin:0 0 .4rem; font-size:clamp(1.75rem,5vw,2.75rem); line-height:1.1; letter-spacing:-.04em; }
+.examples { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:1rem; }
+button { font:inherit; cursor:pointer; color:inherit; background:#202a32; border:1px solid var(--border); border-radius:.6rem; padding:.45rem .75rem; }
+button:disabled { opacity:.5; cursor:default; }
+button:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#messages { display:flex; flex-direction:column; gap:1rem; padding:1rem 0; max-height:56vh; overflow:auto; }
+#messages:empty { padding:0; }
+.message { border:1px solid var(--border); border-radius:.85rem; background:#171f25; padding:.8rem 1rem; max-width:90%; }
+.message.user { background:#20352f; align-self:flex-end; }
+.message p { margin:.25rem 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.message strong { font-size:.75rem; color:var(--accent); }
+#notice:not(:empty) { margin:.45rem 0; }
+form { margin:.8rem 0 .5rem; display:flex; gap:.5rem; }
+textarea { min-width:0; flex:1; background:#171f25; color:inherit; font:inherit; border:1px solid var(--border); border-radius:.7rem; padding:.6rem; resize:vertical; }
+#send { align-self:stretch; padding-inline:1rem; color:#102220; background:var(--accent); font-weight:700; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }

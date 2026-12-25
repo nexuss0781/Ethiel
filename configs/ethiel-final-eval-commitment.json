@@ -1,0 +1,16 @@
+{
+  "schema": "ethiel-conversation-v1",
+  "split": "final",
+  "counts": {
+    "fact_flip": 100,
+    "unanswerable": 50,
+    "multiturn": 100
+  },
+  "plaintext_sha256": "035ee721e45bea10ac6387e1bbef5751b008621c8ca64f169d94709d71001097",
+  "custody": {
+    "mode": "access-controlled-private-dataset",
+    "repository": "Nexuss0781/ethiel-135m-final-eval-sealed",
+    "revision": "52a4d6cbe7640b2e607c92de5c4aaf6f1fb9e5bf",
+    "verification_run": 51765525247
+  }
+}

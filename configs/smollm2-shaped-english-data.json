@@ -1,0 +1,97 @@
+{
+  "schema": "ethiel.english-successor-mixture.v1",
+  "status": "pinned-sources-audited-pilot-preparation-pending",
+  "model_config": "configs/smollm2-shaped-135m-cpu.conf",
+  "seed": 42,
+  "pretraining": {
+    "pilot_target_tokens": 10000000,
+    "unit": "next-token targets after Ethiel tokenization",
+    "training_record_context": 256,
+    "sources": [
+      {
+        "dataset": "HuggingFaceTB/smollm-corpus",
+        "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+        "config": "fineweb-edu-dedup",
+        "split": "train",
+        "percent": 60,
+        "purpose": "Deduplicated English educational web prose; prefer high educational scores and cap repeated domains."
+      },
+      {
+        "dataset": "HuggingFaceTB/smollm-corpus",
+        "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+        "config": "cosmopedia-v2",
+        "split": "train",
+        "percent": 25,
+        "purpose": "Synthetic explanatory prose; keep the generated text, not the generator prompts, and cap template repetition."
+      },
+      {
+        "dataset": "wikimedia/wikipedia",
+        "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa",
+        "config": "20231101.en",
+        "split": "train",
+        "percent": 15,
+        "purpose": "Edited English factual prose; keep article IDs and group every chunk from a title together."
+      }
+    ],
+    "milestones_consumed_targets": [
+      10000000,
+      100000000,
+      1000000000,
+      3000000000
+    ],
+    "hard_ceiling_consumed_targets": 3000000000,
+    "later_record_context": 512,
+    "validation_contexts": [
+      256,
+      512,
+      2048
+    ]
+  },
+  "supervised_finetuning": {
+    "pilot_target_tokens": 500000,
+    "unit": "assistant targets including end-of-turn after Ethiel tokenization",
+    "training_record_context": 512,
+    "sources": [
+      {
+        "dataset": "HuggingFaceTB/smol-smoltalk",
+        "revision": "f73fe857d519ff6ac5af2ea67c4d3834da7b8bcc",
+        "config": "default",
+        "split": "train",
+        "percent": 60,
+        "purpose": "Small-model English dialogue, rewriting, summaries and short instruction following. Retain useful genuine multi-turn rows.",
+        "source_allowlist": [
+          "smol-magpie-ultra-short",
+          "smollm-rewrite-30k",
+          "smol-summarize-20k"
+        ],
+        "subset_provenance": "Publisher-created synthetic labels documented in Smol-SmolTalk/SmolTalk; exclude unrelated upstream aggregations from this pilot."
+      },
+      {
+        "dataset": "allenai/tulu-3-sft-mixture",
+        "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be",
+        "config": "default",
+        "split": "train",
+        "percent": 25,
+        "source_allowlist": [
+          "ai2-adapt-dev/personahub_ifdata_manual_seed_v3_29980"
+        ],
+        "purpose": "Short constraint-following conversations. The sampled OASST1-converted label does not establish Guanaco lineage, so it is not admitted. Preserve Tulu's 25% target share using the verified Persona IF subset.",
+        "subset_provenance": "allenai/tulu-3-sft-personas-instruction-following (ODC-BY)"
+      },
+      {
+        "dataset": "rajpurkar/squad_v2",
+        "revision": "3ffb306f725f7d2ce8394bc1873b24868140c412",
+        "config": "squad_v2",
+        "split": "train",
+        "percent": 15,
+        "purpose": "Grounded short answers; verify answer spans, split by title, cap shared no-answer strings and audit missing-answer labels."
+      }
+    ],
+    "qualifying_mixture_unique_target_tokens": 3000000,
+    "max_passes_over_qualifying_mixture": 2,
+    "hard_ceiling_consumed_targets": 6000000
+  },
+  "weight_initialization": "random-new-ethiel-weights",
+  "target_parameters": 134515008,
+  "target_vocab_entries": 49152
+}

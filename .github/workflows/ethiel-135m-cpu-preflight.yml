@@ -1,0 +1,50 @@
+name: Ethiel 135M bounded CPU pretraining preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-135m-cpu-preflight.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ethiel-135m-preflight-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-135m-public-exclusions
+          run-id: '51835480846'
+          github-token: ${{ github.token }}
+          path: exclusions
+      - name: Build the native CPU executable with OpenBLAS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libopenblas-dev
+          npm ci --ignore-scripts --prefix scripts/hub
+          make -j2 build/ethiel BLAS=1
+      - name: Rebuild the locked pretraining inputs without accessing SFT or the private suite
+        run: node scripts/hub/prepare-ethiel135-pretrain.mjs prepared exclusions
+      - name: Verify the 20-way data split, train from fresh weights, and resume once
+        run: python3 -B scripts/data/ethiel135_preflight.py --data prepared --out evidence
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ethiel-135m-cpu-preflight-audit
+          path: |
+            evidence/shard-audit.json
+            evidence/preflight-audit.json
+          if-no-files-found: warn
+          retention-days: 30

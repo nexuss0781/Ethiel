@@ -1,0 +1,128 @@
+name: Ethiel CPU reference benchmarks
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: Run diagnostics only (never a baseline)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      queued_from:
+        description: Recover only queued cells from a fixed same-protocol reference run
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cells:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      smoke: ${{ steps.matrix.outputs.smoke }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: matrix
+        env:
+          SMOKE: ${{ inputs.smoke && '1' || '0' }}
+          QUEUED_FROM: ${{ inputs.queued_from }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, subprocess
+          c=json.load(open('configs/smollm2-shaped-english-eval.json'))
+          matrix=[dict(reference=r, task=t) for r,p in c['references'].items() for t in c[p['suite']+'_suite']]
+          if os.environ['QUEUED_FROM']:
+              if os.environ['QUEUED_FROM'] != '51765485317':
+                  raise SystemExit('Unexpected source for targeted reference recovery')
+              jobs=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['QUEUED_FROM']}/jobs?per_page=100"]))['jobs']
+              queued={j['name'] for j in jobs if j['status']=='queued' or j['conclusion'] in ('failure','timed_out')}
+              matrix=[m for m in matrix if f"evaluate ({m['reference']}, {m['task']})" in queued]
+          if os.environ['SMOKE'] == '1':
+              matrix=[m for m in matrix if m['reference'].startswith('smollm2-') and m['task'] in ('arc','ifeval','gsm8k') and not (m['reference']=='smollm2-base' and m['task']=='gsm8k')]
+          print('smoke='+os.environ['SMOKE'])
+          print('count='+str(len(matrix)))
+          print('matrix='+json.dumps({'include':matrix},separators=(',',':')))
+          PY
+  evaluate:
+    needs: cells
+    if: ${{ needs.cells.outputs.count != '0' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.cells.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      EVAL_THREADS: '4'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      REFERENCE: ${{ matrix.reference }}
+      TASK: ${{ matrix.task }}
+      SMOKE: ${{ needs.cells.outputs.smoke }}
+      RECOVERY: ${{ inputs.queued_from != '' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only evaluation dependencies
+        run: |
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          python -c 'import nltk; assert all(nltk.download(x, quiet=True, raise_on_error=True) for x in ("punkt", "punkt_tab"))'
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Run pinned reference cell
+        shell: bash
+        run: |
+          if [[ "$TASK" == mt_bench ]]; then
+            bash scripts/eval/start-judge.sh "$RUNNER_TEMP/judge" > "$RUNNER_TEMP/judge.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; tail -40 "$RUNNER_TEMP/judge.log"' EXIT
+            timeout 20m bash -c 'while ! curl -fsS http://127.0.0.1:8180/health >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 3; done' -- "$pid"
+          fi
+          extra=()
+          if [[ "$SMOKE" == 1 ]]; then extra+=(--limit 2); fi
+          entry=scripts/eval/reference.py
+          if [[ "$RECOVERY" == 1 ]]; then entry=scripts/eval/reference_fast.py; fi
+          python "$entry" --reference "$REFERENCE" --task "$TASK" \
+            --recipe-root "$RUNNER_TEMP/smollm" --out "results/$REFERENCE/$TASK.json" "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/eval-cell.log"
+      - name: Annotate diagnostic failures
+        if: ${{ failure() }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/eval-cell.log" ]]; then
+            python3 - "$RUNNER_TEMP/eval-cell.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          text=Path(sys.argv[1]).read_text()
+          for line in [s for s in text.splitlines() if re.search(r'^[\w.]+(?:Error|Exception):',s)][-3:]:
+              print("::error::"+line.replace("%","%25")[:1000])
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.reference }}-${{ matrix.task }}
+          path: results/
+          if-no-files-found: error
+  verify-scorecard:
+    needs: [cells, evaluate]
+    if: ${{ always() && needs.cells.outputs.smoke == '0' && inputs.queued_from == '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+          merge-multiple: true
+      - run: python3 scripts/eval/scorecard.py results >> "$GITHUB_STEP_SUMMARY"
