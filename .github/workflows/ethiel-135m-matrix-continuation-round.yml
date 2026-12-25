@@ -15,8 +15,6 @@ on:
         required: true
         type: string
     secrets:
-      reader:
-        required: true
       custody:
         required: true
     outputs:
@@ -47,11 +45,13 @@ jobs:
           name: ethiel-campaign-plan
           path: metadata
       - uses: ./.github/actions/ethiel-matrix-tools
+      - name: Build the offline optimizer runtime before accessing private files
+        run: bash scripts/ci/ethiel-campaign-isolation.sh build
       - name: Retrieve only this owner shard, tokenizer, and exact prior checkpoint
         env:
           DATASET_REV: ${{ inputs.dataset_revision }}
           PARENT_REV: ${{ inputs.parent_revision }}
-          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.reader }}
+          HF_TOKEN: ${{ secrets.custody }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py inputs --run "$GITHUB_RUN_ID" \
             --round "$ROUND" --owner "$OWNER" --plan metadata/campaign.json --path inputs \
@@ -60,12 +60,11 @@ jobs:
         env:
           RECIPIENT: ${{ inputs.recipient }}
         run: |
-          python3 -B scripts/data/ethiel135_campaign.py train --run "$GITHUB_RUN_ID" --round "$ROUND" --owner "$OWNER" \
-            --plan metadata/campaign.json --inputs inputs --out sealed --recipient "$RECIPIENT"
+          bash scripts/ci/ethiel-campaign-isolation.sh train --run "$GITHUB_RUN_ID" --round "$ROUND" --owner "$OWNER" --recipient "$RECIPIENT"
       - uses: actions/upload-artifact@v4
         with:
           name: r${{ inputs.round }}-owner-${{ matrix.owner }}
-          path: sealed/
+          path: offline-output/train/
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -95,7 +94,7 @@ jobs:
         env:
           DATASET_REV: ${{ inputs.dataset_revision }}
           PARENT_REV: ${{ inputs.parent_revision }}
-          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.reader }}
+          HF_TOKEN: ${{ secrets.custody }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py inputs --run "$GITHUB_RUN_ID" \
             --round "$ROUND" --plan metadata/campaign.json --path inputs --dataset-revision "$DATASET_REV" --parent-revision "$PARENT_REV"

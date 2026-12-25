@@ -135,9 +135,10 @@ def train(args):
     expect(window(tok, data, spec()['seed'], r['offset'], r['recordsPerOwner'], j['dataset']) == r['targetsByOwner'][args.owner],
            'local window differs from campaign')
     args.out.mkdir()
-    config = args.inputs / 'round.conf'
+    scratch = getattr(args, 'scratch', None) or args.inputs
+    config = scratch / 'round.conf'
     config.write_text(round_config(spec(), r['recordsPerOwner']))
-    part = args.inputs / 'result.ethpart'
+    part = scratch / 'result.ethpart'
     n = r['recordsPerOwner']
     command = ['./build/ethiel','pretrain','--tokenizer',str(tok),'--threads','2','--data',str(data),'--config',str(config),
                '--from',str(args.inputs / 'parent.ethckpt'),'--out',str(part),'--parts',str(COUNT),'--part',str(args.owner),
@@ -230,7 +231,7 @@ def main():
     p.add_argument('--run',type=int,required=True)
     p.add_argument('--owner',type=int)
     p.add_argument('--round',type=int)
-    for name in ('data','first-plan','first-audit','plan','inputs','results','identity','out'):
+    for name in ('data','first-plan','first-audit','plan','inputs','results','identity','scratch','out'):
         p.add_argument(f'--{name}',type=Path,required=name=='out')
     p.add_argument('--recipient')
     args=p.parse_args()

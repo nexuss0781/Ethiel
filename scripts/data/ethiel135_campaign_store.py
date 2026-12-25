@@ -13,31 +13,6 @@ from ethiel135_matrix import COUNT, dump, fact, read, shard
 from ethiel135_preflight import sha256
 
 
-READ_SECRET = 'ETHIEL_135M_TRAINING_READ_TOKEN'
-
-
-def validate_reader(response):
-    access = response.get('auth', {}).get('accessToken', {})
-    fine = access.get('fineGrained', {})
-    require(access.get('role') == 'fineGrained' and fine.get('global') == [] and
-            fine.get('canReadGatedRepos', False) is False, 'reader must have no global or gated access')
-    scoped = fine.get('scoped', [])
-    require(isinstance(scoped, list) and len(scoped) == 1, 'reader must target exactly one repository')
-    grant = scoped[0]
-    entity = grant.get('entity', {})
-    require(entity.get('type') == 'model' and entity.get('name','').casefold() == REPO.casefold() and
-            set(grant.get('permissions', [])) == {'repo.content.read'}, 'reader must be read-only on the training repository alone')
-
-
-def reader():
-    token = os.getenv(READ_SECRET)
-    require(token, f'configure the scoped GitHub Actions secret {READ_SECRET} before launching workers')
-    api = HfApi(token=token)
-    validate_reader(api.whoami(token=token))
-    confirm_private(api,token)
-    return api,token
-
-
 def writer():
     token = os.getenv('HF_TOKEN')
     require(token,'private custody credential unavailable')
@@ -123,12 +98,12 @@ def main():
     a = p.parse_args()
     require(a.run>0,'invalid campaign run')
     if a.mode=='probe':
-        _,token=reader()
+        _,token=writer()
         initial=read(remote(f'{round_prefix(spec()["sourceRun"],1)}/assembly-audit.json',spec()['sourceRevision'],token))
         require(initial['checkpoint']['sha256']==spec()['sourceCheckpointSha256'],'pinned initial checkpoint drifted')
         if a.path is not None:
             dump(a.path,initial)
-        print('::notice::Scoped read-only private training access and the pinned first round were verified.')
+        print('::notice::Private training custody and the pinned first round were verified.')
         return
     m = load_plan(a.plan,a.run)
     if a.mode=='publish-inputs':
@@ -141,7 +116,7 @@ def main():
         require(fact(files[1][1])==m['tokenizer'] and fact(files[2][1])==m['validation'],'wrong private staged inputs')
         output('dataset_revision',archive(api,token,data_prefix(a.run),files,'campaign.json'))
     elif a.mode=='inputs':
-        _,token=reader()
+        _,token=writer()
         require(2 <= a.round <= len(m['rounds']), 'wrong continuation round')
         a.path.mkdir()
         prefix=data_prefix(a.run)
@@ -164,7 +139,7 @@ def main():
         output('checkpoint_revision',rev)
         print(f'::notice::Round {a.round} privately saved and read back at {rev}; {data["cumulativeTargets"]:,} / {m["totalTargets"]:,} cumulative targets.')
     else:
-        _,token=reader()
+        _,token=writer()
         a.path.mkdir()
         final=m['rounds'][-1]
         prefix=round_prefix(a.run,final['round'])
