@@ -65,6 +65,7 @@ jobs:
           git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
           git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
       - name: Run pinned reference cell
+        shell: bash
         run: |
           if [[ "$TASK" == mt_bench ]]; then
             bash scripts/eval/start-judge.sh "$RUNNER_TEMP/judge" > "$RUNNER_TEMP/judge.log" 2>&1 &
