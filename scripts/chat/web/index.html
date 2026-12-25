@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ethiel · Local English Chat</title>
+  <link rel="stylesheet" href="./chat.css">
+  <script defer src="./chat.js"></script>
+</head>
+<body>
+  <header>
+    <div class="identity"><div class="mark" aria-hidden="true">E</div><div><h1>Ethiel Chat</h1><p>Local English assistant</p></div></div>
+    <button id="reset" type="button">New chat</button>
+  </header>
+  <main>
+    <div class="bar"><span id="model">Connecting to the local model…</span><span class="badge">CPU only</span></div>
+    <section id="welcome">
+      <h2>What’s on your mind?</h2>
+      <p>Ask a question, draft a short note, or keep a conversation going.</p>
+      <div class="examples">
+        <button type="button" data-prompt="Explain gravity in one simple sentence.">Explain a concept</button>
+        <button type="button" data-prompt="Write a short thank-you note to a friend.">Write a note</button>
+        <button type="button" data-prompt="My name is Alice. Say hello.">Start a conversation</button>
+      </div>
+    </section>
+    <div id="messages" role="log" aria-label="Conversation" aria-live="polite"></div>
+    <div id="notice" role="status"></div>
+    <form>
+      <label for="input" class="sr-only">Your message</label>
+      <textarea id="input" rows="2" maxlength="2500" placeholder="Message Ethiel…" required></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+    </form>
+    <p class="footnote">This small model can make mistakes. Chats stay in this tab and are cleared on refresh.</p>
+  </main>
+</body>
+</html>

@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default='http://127.0.0.1:8080')
-    parser.add_argument('--variant', choices=('135m', '360m', '1.7b'), default='135m')
+    parser.add_argument('--variant', choices=('135m', '360m', '1.7b'), default='360m')
     parser.add_argument('--observe', action='store_true', help='Report quality misses without failing the transport smoke')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()

@@ -9,17 +9,25 @@ make chat-setup      # One-time download; both artifacts are pinned and SHA-256 
 ETHIEL_CHAT_OFFLINE=1 make chat
 ```
 
-Open **http://127.0.0.1:8080/** on the device running the server. The embedded browser UI and `/v1/chat/completions` endpoint use the same local model. No cloud inference, Python ML stack, or GPU is used. Use `ETHIEL_CHAT_PORT` to change the port or `ETHIEL_CHAT_THREADS` to tune CPU threads. `ETHIEL_CHAT_CONTEXT` defaults to 2,048 tokens and can be set between 512 and 8,192. The browser/server endpoint is unauthenticated; keep the default loopback binding unless it is behind a trusted access layer. Set `ETHIEL_LLAMA_SERVER` to a compatible locally installed CPU build on other platforms. The cache is under ignored `run/smollm2-cpu/` by default.
+Open **http://127.0.0.1:8080/** on the device running the server. The bundled Ethiel browser UI and `/v1/chat/completions` endpoint use the same local model. No cloud inference, Python ML stack, or GPU is used. Use `ETHIEL_CHAT_PORT` to change the port or `ETHIEL_CHAT_THREADS` to tune CPU threads. `ETHIEL_CHAT_CONTEXT` defaults to 2,048 tokens and can be set between 512 and 8,192. The browser/server endpoint is unauthenticated; keep the default loopback binding unless it is behind a trusted access layer. Set `ETHIEL_LLAMA_SERVER` to a compatible locally installed CPU build on other platforms. The cache is under ignored `run/smollm2-cpu/` by default.
 
 ```sh
 curl -s http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"ethiel-smollm2","messages":[{"role":"user","content":"Explain gravity in one simple sentence."}],"max_tokens":96}'
+  -d '{"model":"ethiel-smollm2-360m","messages":[{"role":"user","content":"Explain gravity in one simple sentence."}],"max_tokens":96}'
 ```
 
-This is Hugging Face's [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct), using bartowski's pinned [Q8_0 GGUF conversion](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/tree/09816acd5d99df7be770d85ea30822623dab342c) (145 MB, Apache-2.0), served by the pinned native C++ `llama.cpp` CPU runtime. The model's embedded tokenizer and conversation template are used end to end. This path does **not** load the GGUF in Ethiel's own `ethiel` binary, and the weights were **not** trained by Ethiel. Existing Stage 1B training and checkpoints are not modified.
+The default is Hugging Face's [SmolLM2-360M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct), using bartowski's pinned [Q8_0 GGUF conversion](https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/tree/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec) (386 MB, Apache-2.0), served by pinned native C++ `llama.cpp` CPU inference. It uses the model's own tokenizer and embedded role template. This path does **not** load the GGUF in Ethiel's own `ethiel` trainer binary, and the weights were **not** trained by Ethiel. Existing Stage 1B training and checkpoints are not modified.
 
-For reproduction after startup: `python3 scripts/chat/smoke.py --out run/smollm2-smoke.json`. The benchmark checks three basic English tasks plus two grounded contrast pairs and a true multi-turn recall/correction conversation (using the assistant's actual prior replies). A small smoke test does not establish factual reliability, long-context quality or readiness for untrusted public traffic.
+We choose 360M because it was the smallest of three stock SmolLM2 variants to pass this [fixed CPU conversation comparison](https://github.com/nexuss0781/Ethiel/actions/runs/51750205846). The generation reports completed; the comparison workflow's legacy bundled-UI check returned HTTP 404 after generating. The supplied Ethiel UI replaces it.
+
+| CPU variant | Basic English tasks with clean stop | Grounded fact-flip pairs | Remember / correct the user’s name |
+|---|---:|---:|---|
+| 135M Q8 | 1/3 | 2/2 | No / No |
+| **360M Q8** | **3/3** | **2/2** | **Yes / Yes** |
+| 1.7B Q5 | 2/3 | 2/2 | Yes / Yes |
+
+For reproduction after startup: `python3 scripts/chat/smoke.py --out run/smollm2-smoke.json`. For comparison only, set `ETHIEL_CHAT_VARIANT=135m` or `1.7b` for setup and serve and pass the matching `--variant` to the smoke test. A small smoke test does not establish factual reliability, long-context quality, or readiness for untrusted public traffic.
 
 ## Ethiel-trained successor: selected data, not executed training
 

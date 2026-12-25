@@ -6,7 +6,7 @@ cache=${ETHIEL_CHAT_CACHE:-"$root/run/smollm2-cpu"}
 tag=b13710
 runtime="llama-${tag}-bin-ubuntu-x64.tar.gz"
 runtime_sha=6ba5cdcfdaba4168a839c376a87619314eaa0fa2722d8e2653572556d8387c1c
-variant=${ETHIEL_CHAT_VARIANT:-135m}
+variant=${ETHIEL_CHAT_VARIANT:-360m}
 case "$variant" in
   135m)
     size=135M; quant=Q8_0; model_revision=09816acd5d99df7be770d85ea30822623dab342c
@@ -73,4 +73,4 @@ rm -rf -- "$scratch"
 trap - EXIT
 # Use the model's embedded role template. Keep requests and generated text local.
 exec "$server" --model "$cache/$model" --alias "ethiel-smollm2-$variant" --host "$host" --port "$port" \
-  --n-gpu-layers 0 --threads "$threads" --ctx-size "$ctx" --parallel 1 --n-predict 192 --jinja
+  --n-gpu-layers 0 --threads "$threads" --ctx-size "$ctx" --parallel 1 --n-predict 192 --jinja --path "$root/scripts/chat/web"

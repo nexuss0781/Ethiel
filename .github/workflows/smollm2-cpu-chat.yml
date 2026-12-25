@@ -11,33 +11,31 @@ jobs:
   live-cpu:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [135m, 360m, 1.7b]
-    env:
-      ETHIEL_CHAT_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verify upstream runtime and model bytes
         run: make chat-setup
-      - name: Chat with the real local model (no cloud API)
+      - name: Install test-only browser driver
+        run: npm install --prefix "$RUNNER_TEMP/chat-tests" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Verify local CPU chat through the API and a real browser
         run: |
           export ETHIEL_CHAT_OFFLINE=1
           bash scripts/chat/smollm2-cpu.sh serve > "$RUNNER_TEMP/smollm2-server.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
-          python3 scripts/chat/smoke.py --variant "$ETHIEL_CHAT_VARIANT" --observe --out "$RUNNER_TEMP/smollm2-chat.json"
-          curl --fail --silent http://127.0.0.1:8080/ -o "$RUNNER_TEMP/smollm2-ui.html"
-          test -s "$RUNNER_TEMP/smollm2-ui.html"
+          python3 scripts/chat/smoke.py --out "$RUNNER_TEMP/smollm2-chat.json"
+          CHROME_BIN=$(command -v google-chrome) NODE_PATH="$RUNNER_TEMP/chat-tests/node_modules" node scripts/chat/browser-smoke.cjs
       - name: Server failure diagnostics
         if: failure()
         run: tail -50 "$RUNNER_TEMP/smollm2-server.log" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smollm2-${{ matrix.variant }}-cpu-chat-evidence
+          name: smollm2-cpu-chat-evidence
           path: ${{ runner.temp }}/smollm2-chat.json
           if-no-files-found: warn
