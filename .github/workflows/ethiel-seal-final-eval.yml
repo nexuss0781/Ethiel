@@ -1,0 +1,25 @@
+name: Seal Ethiel final conversation evaluation
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-seal-final-eval.yml']
+permissions:
+  contents: read
+jobs:
+  deposit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install --retries 5 huggingface-hub==0.26.5
+      - name: Create and verify the private one-time deposit
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HOME: ${{ runner.temp }}/ethiel-private-hub
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: python scripts/eval/deposit_final.py
