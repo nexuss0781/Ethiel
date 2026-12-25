@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <set>
 #include <tuple>
 
 namespace eth {
@@ -69,29 +70,70 @@ Tokenizer Tokenizer::load(const std::string& path) {
 static void strip_cr(std::string& s) { if(!s.empty() && s.back()=='\r') s.pop_back(); }
 Tokenizer Tokenizer::train(const std::string& path,U goal,U max_bytes,U min_count) {
     check(goal>=base_vocab && goal<=65536 && max_bytes>0 && min_count>=2,"invalid BPE training settings");
-    auto i=input(path); std::vector<Tokens> corpus; Tokenizer tok; std::string line;
+    auto i=input(path); Tokenizer tok; std::string line;
+    constexpr U none=std::numeric_limits<U>::max();
+    struct Node { U token, prev, next; };
+    std::vector<Node> nodes;
     U consumed=0;
     while(consumed<max_bytes && std::getline(i,line)) {
         strip_cr(line); if(line.empty()) continue;
         if(line.size()>max_bytes-consumed) line.resize(max_bytes-consumed);
-        consumed+=line.size(); corpus.push_back(tok.encode(line));
+        consumed+=line.size();
+        const U first=nodes.size();
+        for(U j=0;j<line.size();++j) {
+            const U k=first+j;
+            nodes.push_back({bytes+U(static_cast<unsigned char>(line[j])),j?k-1:none,j+1<line.size()?k+1:none});
+        }
     }
     check(!i.bad() && consumed>0,"missing or unreadable tokenizer training text");
-    while(tok.vocab()<goal) {
-        std::unordered_map<uint64_t,U> counts;
-        for(const auto& d:corpus) for(size_t j=1;j<d.size();++j) ++counts[pair_key(d[j-1],d[j])];
-        U count=0; uint64_t best=0;
-        for(auto [key,n]:counts) if((n>count || (n==count && key<best)) &&
-            token_length(tok,key>>32)+token_length(tok,U(key))<=max_token_bytes) { best=key; count=n; }
-        if(count<min_count) break;
-        U a=best>>32,b=U(best),id=tok.vocab(); tok.add(a,b);
-        for(auto& d:corpus) {
-            size_t r=0,w=0;
-            while(r<d.size()) {
-                if(r+1<d.size() && d[r]==a && d[r+1]==b) { d[w++]=id; r+=2; }
-                else d[w++]=d[r++];
-            }
-            d.resize(w);
+    using Key=uint64_t;
+    std::unordered_map<Key,std::set<U>> locations;
+    auto key_at=[&](U pos) { return pair_key(nodes[pos].token,nodes[nodes[pos].next].token); };
+    for(U pos=0;pos<nodes.size();++pos) if(nodes[pos].next!=none) locations[key_at(pos)].insert(pos);
+    struct Entry { U count; Key key; };
+    struct Order {
+        bool operator()(Entry a,Entry b) const { return a.count!=b.count?a.count<b.count:a.key>b.key; }
+    };
+    std::priority_queue<Entry,std::vector<Entry>,Order> queue;
+    auto enqueue=[&](Key key,const auto& positions) {
+        if(positions.size()>=min_count && token_length(tok,key>>32)+token_length(tok,U(key))<=max_token_bytes)
+            queue.push({static_cast<U>(positions.size()),key});
+    };
+    for(const auto& [key,positions]:locations) enqueue(key,positions);
+    while(tok.vocab()<goal && !queue.empty()) {
+        const auto [count,key]=queue.top(); queue.pop();
+        auto found=locations.find(key);
+        if(found==locations.end() || found->second.size()!=count) continue;
+        const Tokens ordered(found->second.begin(),found->second.end());
+        const U id=tok.vocab(); tok.add(key>>32,U(key));
+        std::set<Key> changed;
+        auto erase_edge=[&](U k) {
+            if(k==none || nodes[k].next==none) return;
+            const Key edge=key_at(k);
+            auto found_edge=locations.find(edge);
+            check(found_edge!=locations.end() && found_edge->second.erase(k)==1,"BPE occurrence index mismatch");
+            if(found_edge->second.empty()) locations.erase(found_edge);
+            changed.insert(edge);
+        };
+        auto add_edge=[&](U k) {
+            if(k==none || nodes[k].next==none) return;
+            const Key edge=key_at(k);
+            locations[edge].insert(k); changed.insert(edge);
+        };
+        // Ascending occurrence positions preserve the original nonoverlapping left-to-right merge.
+        for(U left:ordered) {
+            const U right=nodes[left].next;
+            if(right==none || key_at(left)!=key) continue;
+            const U prev=nodes[left].prev, next=nodes[right].next;
+            erase_edge(prev); erase_edge(left); erase_edge(right);
+            nodes[left].token=id; nodes[left].next=next;
+            nodes[right].next=nodes[right].prev=none;
+            if(next!=none) nodes[next].prev=left;
+            add_edge(prev); add_edge(left);
+        }
+        for(Key changed_key:changed) {
+            auto p=locations.find(changed_key);
+            if(p!=locations.end()) enqueue(changed_key,p->second);
         }
     }
     return tok;
