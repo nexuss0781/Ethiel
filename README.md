@@ -4,6 +4,10 @@ Ethiel is a **C++20, CPU-only training and inference framework** for a decoder-o
 
 **Status:** The end-to-end pipeline is verified on a 28,672-parameter example. The architecture supports a configured context of up to **100,000 tokens**; this is not a claim of useful 100k recall, a full-length training benchmark, or frontier-model performance. No large pretrained checkpoint or production corpus is included. The bundled data is synthetic demonstration material, not a model release.
 
+## Run the English CPU chatbot
+
+On Linux x86-64, run `make chat-setup` once, then `make chat` and open **http://127.0.0.1:8080/**. This uses a verified local SmolLM2-360M-Instruct checkpoint and native CPU inference, separate from the Ethiel training engine. See the [chat guide and selected training datasets](docs/smollm2-cpu-chat.md).
+
 ## Build and verify
 
 ```sh

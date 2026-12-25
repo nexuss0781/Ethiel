@@ -27,6 +27,8 @@ We choose 360M because it was the smallest of three stock SmolLM2 variants to pa
 | **360M Q8** | **3/3** | **2/2** | **Yes / Yes** |
 | 1.7B Q5 | 2/3 | 2/2 | Yes / Yes |
 
+The [final API and browser smoke run](https://github.com/nexuss0781/Ethiel/actions/runs/51750470148) passed, and the [full set of generated replies](https://github.com/nexuss0781/Ethiel/actions/runs/51750470148/artifacts/17835190845) was retained. The 360M model ended **11/11** replies naturally, answered both variants of both grounded pairs, and switched from Alice to Bob after a correction. The browser test independently used the actual served UI, repeated the correction, and verified that a new chat clears history.
+
 For reproduction after startup: `python3 scripts/chat/smoke.py --out run/smollm2-smoke.json`. For comparison only, set `ETHIEL_CHAT_VARIANT=135m` or `1.7b` for setup and serve and pass the matching `--variant` to the smoke test. A small smoke test does not establish factual reliability, long-context quality, or readiness for untrusted public traffic.
 
 ## Ethiel-trained successor: selected data, not executed training
