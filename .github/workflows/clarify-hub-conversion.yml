@@ -1,8 +1,6 @@
 name: Clarify upstream attribution on Hugging Face
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/clarify-hub-conversion.yml']
 permissions:
   contents: read
 jobs:
