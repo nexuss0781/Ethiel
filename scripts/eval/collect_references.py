@@ -13,7 +13,16 @@ from reference import CONFIG, PROTOCOL
 
 
 def gh(*args):
-    return subprocess.check_output(['gh', *args], timeout=100)
+    for delay in (0, 3, 12):
+        if delay:
+            time.sleep(delay)
+        try:
+            # GitHub redirects artifact downloads to a temporary signed URL.
+            # Never surface that URL in public job logs.
+            return subprocess.check_output(['gh', *args], stderr=subprocess.PIPE, timeout=100)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+    raise RuntimeError('GitHub run metadata or artifact request failed after three attempts')
 
 
 def expected_cells():

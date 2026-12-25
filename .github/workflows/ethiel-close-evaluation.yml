@@ -23,7 +23,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify the seal and collect completed benchmark cells from both runs
+      - name: Verify runner can download and parse a completed benchmark artifact
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=scripts/eval python3 - <<'PY'
+          import os
+          from collect_references import gh, read_cell
+          repo = os.environ['GITHUB_REPOSITORY']
+          row = read_cell(gh('api', f'repos/{repo}/actions/artifacts/17839514766/zip'), 'smollm2-base', 'openbookqa')
+          print(f"::notice::Real reference artifact verified: SmolLM2 base OpenBookQA {row['result']['score']:.3f}")
+          PY
+      - name: Verify the seal and collect completed benchmark cells
         run: |
           set -euo pipefail
           [[ $(gh run view "$PRIVATE_SEAL_RUN_ID" --json conclusion --jq .conclusion) == success ]]
