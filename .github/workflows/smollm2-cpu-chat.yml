@@ -1,0 +1,40 @@
+name: SmolLM2 native CPU chat
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/smollm2-cpu-chat.yml'
+      - 'scripts/chat/**'
+permissions:
+  contents: read
+jobs:
+  live-cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify upstream runtime and model bytes
+        run: make chat-setup
+      - name: Chat with the real local model (no cloud API)
+        run: |
+          export ETHIEL_CHAT_OFFLINE=1
+          bash scripts/chat/smollm2-cpu.sh serve > "$RUNNER_TEMP/smollm2-server.log" 2>&1 &
+          export server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl_frontpage() {
+            curl --fail --silent http://127.0.0.1:8080/ -o "$RUNNER_TEMP/smollm2-ui.html"
+            test -s "$RUNNER_TEMP/smollm2-ui.html"
+          }
+          python3 scripts/chat/smoke.py --out "$RUNNER_TEMP/smollm2-chat.json"
+          curl_frontpage
+      - name: Server failure diagnostics
+        if: failure()
+        run: tail -50 "$RUNNER_TEMP/smollm2-server.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smollm2-cpu-chat-evidence
+          path: ${{ runner.temp }}/smollm2-chat.json
+          if-no-files-found: warn

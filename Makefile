@@ -39,3 +39,9 @@ build/audit-sft: tests/audit-sft.cpp $(COMMON) $(HEADERS)
 build/fit-first-token-control: tests/fit-first-token-control.cpp $(COMMON) $(HEADERS)
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(EXTRA) -Isrc tests/fit-first-token-control.cpp $(COMMON) $(LDLIBS) -o $@
+
+.PHONY: chat chat-setup
+chat:
+	bash scripts/chat/smollm2-cpu.sh serve
+chat-setup:
+	bash scripts/chat/smollm2-cpu.sh setup
