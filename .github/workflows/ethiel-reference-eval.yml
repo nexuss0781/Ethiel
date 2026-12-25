@@ -6,8 +6,12 @@ on:
         description: Run diagnostics only (never a baseline)
         type: boolean
         default: false
-  push:
-    paths: ['.github/workflows/ethiel-reference-eval.yml', 'scripts/eval/requirements.txt', 'scripts/eval/reference.py']
+  workflow_call:
+    inputs:
+      queued_from:
+        description: Recover only queued cells from a fixed same-protocol reference run
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -16,28 +20,36 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       smoke: ${{ steps.matrix.outputs.smoke }}
+      count: ${{ steps.matrix.outputs.count }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: matrix
         env:
-          SMOKE: ${{ (github.event_name == 'push' || inputs.smoke) && '1' || '0' }}
+          SMOKE: ${{ inputs.smoke && '1' || '0' }}
+          QUEUED_FROM: ${{ inputs.queued_from }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/arena/3ae032a1-ethiel && $(git log -1 --format=%s) == 'Launch frozen Ethiel CPU reference scorecard' ]]; then
-            export SMOKE=0
-          fi
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json, os
+          import json, os, subprocess
           c=json.load(open('configs/smollm2-shaped-english-eval.json'))
           matrix=[dict(reference=r, task=t) for r,p in c['references'].items() for t in c[p['suite']+'_suite']]
+          if os.environ['QUEUED_FROM']:
+              if os.environ['QUEUED_FROM'] != '51765485317':
+                  raise SystemExit('Unexpected source for targeted reference recovery')
+              jobs=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['QUEUED_FROM']}/jobs?per_page=100"]))['jobs']
+              queued={j['name'] for j in jobs if j['status']=='queued' or j['conclusion'] in ('failure','timed_out')}
+              matrix=[m for m in matrix if f"evaluate ({m['reference']}, {m['task']})" in queued]
           if os.environ['SMOKE'] == '1':
               matrix=[m for m in matrix if m['reference'].startswith('smollm2-') and m['task'] in ('arc','ifeval','gsm8k') and not (m['reference']=='smollm2-base' and m['task']=='gsm8k')]
           print('smoke='+os.environ['SMOKE'])
+          print('count='+str(len(matrix)))
           print('matrix='+json.dumps({'include':matrix},separators=(',',':')))
           PY
   evaluate:
     needs: cells
+    if: ${{ needs.cells.outputs.count != '0' }}
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -51,6 +63,7 @@ jobs:
       REFERENCE: ${{ matrix.reference }}
       TASK: ${{ matrix.task }}
       SMOKE: ${{ needs.cells.outputs.smoke }}
+      RECOVERY: ${{ inputs.queued_from != '' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +91,9 @@ jobs:
           fi
           extra=()
           if [[ "$SMOKE" == 1 ]]; then extra+=(--limit 2); fi
-          python scripts/eval/reference.py --reference "$REFERENCE" --task "$TASK" \
+          entry=scripts/eval/reference.py
+          if [[ "$RECOVERY" == 1 ]]; then entry=scripts/eval/reference_fast.py; fi
+          python "$entry" --reference "$REFERENCE" --task "$TASK" \
             --recipe-root "$RUNNER_TEMP/smollm" --out "results/$REFERENCE/$TASK.json" "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/eval-cell.log"
       - name: Annotate diagnostic failures
         if: ${{ failure() }}
@@ -99,7 +114,7 @@ jobs:
           if-no-files-found: error
   verify-scorecard:
     needs: [cells, evaluate]
-    if: ${{ always() && needs.cells.outputs.smoke == '0' }}
+    if: ${{ always() && needs.cells.outputs.smoke == '0' && inputs.queued_from == '' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

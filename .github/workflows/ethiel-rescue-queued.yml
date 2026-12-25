@@ -1,0 +1,33 @@
+name: Recover waiting Ethiel benchmark cells
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-rescue-queued.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retire-obsolete:
+    name: Stop the superseded v1 run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RETIRED_RUN: '51758290344'
+    steps:
+      - name: Cancel only the obsolete, failed-protocol run
+        run: |
+          set -euo pipefail
+          run=$(gh run view "$RETIRED_RUN" --json status,headBranch,headSha)
+          [[ $(jq -r .headBranch <<< "$run") == arena/3ae032a1-ethiel ]]
+          [[ $(jq -r .headSha <<< "$run") == 58da60cbc9c4a6a4bbc7fdaf8b26ac98a79987ce ]]
+          if [[ $(jq -r .status <<< "$run") != completed ]]; then
+            gh run cancel "$RETIRED_RUN"
+          fi
+  queued-cells:
+    uses: ./.github/workflows/ethiel-reference-eval.yml
+    with:
+      queued_from: '51765485317'
