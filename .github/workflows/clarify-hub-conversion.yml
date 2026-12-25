@@ -1,0 +1,47 @@
+name: Clarify upstream attribution on Hugging Face
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/clarify-hub-conversion.yml']
+permissions:
+  contents: read
+jobs:
+  model-card:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Update the conversion card only
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install huggingface-hub==0.26.5
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from huggingface_hub import HfApi, hf_hub_download, CommitOperationAdd
+          repo = 'Nexuss0781/SmolLM2-135M-Instruct-GGUF'
+          token = os.environ.get('HF_TOKEN')
+          if not token:
+              raise SystemExit('HF_TOKEN is unavailable to this workflow')
+          api = HfApi(token=token)
+          head = api.model_info(repo, revision='main').sha
+          old = Path(hf_hub_download(repo, 'README.md', revision=head, token=token)).read_text()
+          heading = '# SmolLM2 135M Instruct — Unofficial GGUF Conversions\n'
+          notice = '**Not an Ethiel release.** These files are unofficial conversions of HuggingFaceTB’s upstream SmolLM2 weights. They are not Ethiel-trained checkpoints and are not distributed as part of Ethiel.\n'
+          if old.count(heading) != 1:
+              raise SystemExit('Unexpected model card; refusing to edit')
+          if notice in old:
+              print(f'Attribution already present at {head}')
+          else:
+              new = old.replace(heading, heading+'\n'+notice, 1)
+              commit = api.create_commit(repo, operations=[CommitOperationAdd(path_in_repo='README.md', path_or_fileobj=new.encode())],
+                                         commit_message='Clarify this upstream conversion is not an Ethiel release',
+                                         revision='main', parent_commit=head)
+              verified = Path(hf_hub_download(repo, 'README.md', revision=commit.oid, token=token)).read_text()
+              if verified != new:
+                  raise SystemExit('Updated model card failed verification')
+              print(f'Updated model card only: {commit.oid}')
+          PY

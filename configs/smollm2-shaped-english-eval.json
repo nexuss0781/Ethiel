@@ -1,0 +1,248 @@
+{
+  "schema": "ethiel.english-successor-evaluation.v1",
+  "status": "protocol-defined-reference-runs-pending",
+  "reference_recipe": {
+    "repository": "huggingface/smollm",
+    "revision": "438be18dae658a638f3a6976fdf5190bb6d68619",
+    "directory": "text/evaluation/smollm2",
+    "lighteval_revision": "ea46419a93fb390e8f694f7c6c64c1e684487c9d"
+  },
+  "tasks": {
+    "hellaswag": {
+      "repo": "Rowan/hellaswag",
+      "revision": "6002345709e0801764318f06bf06ce1e7d1a1fe3",
+      "configs": [
+        "default"
+      ],
+      "split": "validation",
+      "shots": 0
+    },
+    "arc": {
+      "repo": "allenai/ai2_arc",
+      "revision": "210d026faf9955653af8916fad021475a3f00453",
+      "configs": [
+        "ARC-Easy",
+        "ARC-Challenge"
+      ],
+      "split": "test",
+      "shots": 0,
+      "report": "separate scores and arithmetic mean"
+    },
+    "piqa": {
+      "repo": "ybisk/piqa",
+      "revision": "2e8ac2dffd59bac8c3c6714948f4c551a0848bb0",
+      "configs": [
+        "plain_text"
+      ],
+      "split": "validation",
+      "shots": 0
+    },
+    "mmlu_cloze": {
+      "repo": "cais/mmlu",
+      "revision": "c30699e8356da336a370243923dbaf21066bb9fe",
+      "configs": [
+        "all"
+      ],
+      "split": "test",
+      "shots": 0,
+      "report": "MMLU cloze; never substitute MMLU-Pro"
+    },
+    "commonsenseqa": {
+      "repo": "tau/commonsense_qa",
+      "revision": "94630fe30dad47192a8546eb75f094926d47e155",
+      "configs": [
+        "default"
+      ],
+      "split": "validation",
+      "shots": 0
+    },
+    "triviaqa": {
+      "repo": "mandarjoshi/trivia_qa",
+      "revision": "0f7faf33a3908546c6fd5b73a660e0f8ff173c2f",
+      "configs": [
+        "rc.nocontext"
+      ],
+      "split": "validation",
+      "shots": 0
+    },
+    "winogrande": {
+      "repo": "allenai/winogrande",
+      "revision": "85ac5b5a3b7a930e22d590176e39460400d19e41",
+      "configs": [
+        "winogrande_xl"
+      ],
+      "split": "validation",
+      "shots": 0
+    },
+    "openbookqa": {
+      "repo": "allenai/openbookqa",
+      "revision": "388097ea7776314e93a529163e0fea805b8a6454",
+      "configs": [
+        "main"
+      ],
+      "split": "validation",
+      "shots": 0,
+      "note": "Pinned historical LightEval default. A separate test split result, if produced, must be labeled separately."
+    },
+    "gsm8k": {
+      "repo": "openai/gsm8k",
+      "revision": "e53f048856ff4f594e959d75785d2c2d37b678ee",
+      "configs": [
+        "main"
+      ],
+      "split": "test",
+      "shots": 5,
+      "demonstration_split": "train"
+    },
+    "ifeval": {
+      "repo": "google/IFEval",
+      "revision": "966cd89545d6b6acfd7638bc708b98261ca58e84",
+      "configs": [
+        "default"
+      ],
+      "split": "train",
+      "shots": 0,
+      "report": "report all four strict/loose prompt/instruction scores; prompt-level strict is the primary gate"
+    },
+    "bbh": {
+      "repo": "lighteval/big_bench_hard",
+      "revision": "80610173426f05e6f1448f047e2db4840a7dd899",
+      "configs": [
+        "boolean_expressions",
+        "causal_judgement",
+        "date_understanding",
+        "disambiguation_qa",
+        "dyck_languages",
+        "formal_fallacies",
+        "geometric_shapes",
+        "hyperbaton",
+        "logical_deduction_five_objects",
+        "logical_deduction_seven_objects",
+        "logical_deduction_three_objects",
+        "movie_recommendation",
+        "multistep_arithmetic_two",
+        "navigate",
+        "object_counting",
+        "penguins_in_a_table",
+        "reasoning_about_colored_objects",
+        "ruin_names",
+        "salient_translation_error_detection",
+        "snarks",
+        "sports_understanding",
+        "temporal_sequences",
+        "tracking_shuffled_objects_five_objects",
+        "tracking_shuffled_objects_seven_objects",
+        "tracking_shuffled_objects_three_objects",
+        "web_of_lies",
+        "word_sorting"
+      ],
+      "split": "train",
+      "shots": 3,
+      "demonstrations": "choose independently of the evaluated row; freeze IDs for each question before scoring; no training consumption"
+    },
+    "mt_bench": {
+      "repo": "lm-sys/FastChat",
+      "revision": "587d5cfa1609a43d192cedb8441cac3c17db105d",
+      "questions": "fastchat/llm_judge/data/mt_bench/question.jsonl",
+      "judge_prompts": "fastchat/llm_judge/data/judge_prompts.jsonl",
+      "reference_answers": "fastchat/llm_judge/data/mt_bench/reference_answer/gpt-4.jsonl",
+      "question_count": 80,
+      "turns_per_question": 2,
+      "judge": {
+        "repo": "Qwen/Qwen2.5-7B-Instruct-GGUF",
+        "revision": "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
+        "quantization": "Q4_K_M",
+        "mode": "local CPU, blinded single-answer 1–10; report separately from published MT-Bench",
+        "files": {
+          "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf": "dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db",
+          "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf": "539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a"
+        },
+        "max_new_tokens": 256,
+        "runtime": "llama.cpp b13710",
+        "context_tokens": 8192
+      }
+    },
+    "mmlu_pro_diagnostic": {
+      "repo": "TIGER-Lab/MMLU-Pro",
+      "revision": "3373e0b32277875b8db2aa555a333b78a08477ea",
+      "configs": [
+        "default"
+      ],
+      "split": "test",
+      "shots": 0,
+      "note": "Official SmolLM2 example task lists use this instead of the model-card MMLU cloze row. Optional distinct reproduction diagnostic; not the requested score."
+    }
+  },
+  "base_suite": [
+    "hellaswag",
+    "arc",
+    "piqa",
+    "mmlu_cloze",
+    "commonsenseqa",
+    "triviaqa",
+    "winogrande",
+    "openbookqa",
+    "gsm8k"
+  ],
+  "instruction_suite": [
+    "ifeval",
+    "mt_bench",
+    "hellaswag",
+    "arc",
+    "piqa",
+    "mmlu_cloze",
+    "bbh",
+    "gsm8k"
+  ],
+  "references": {
+    "smollm2-base": {
+      "repo": "HuggingFaceTB/SmolLM2-135M",
+      "revision": "93efa2f097d58c2a74874c7e644dbc9b0cee75a2",
+      "suite": "base"
+    },
+    "smollm2-instruct": {
+      "repo": "HuggingFaceTB/SmolLM2-135M-Instruct",
+      "revision": "12fd25f77366fa6b3b4b768ec3050bf629380bac",
+      "suite": "instruction"
+    },
+    "smollm-base": {
+      "repo": "HuggingFaceTB/SmolLM-135M",
+      "revision": "1d461723eec654e65efdc40cf49301c89c0c92f4",
+      "suite": "base"
+    },
+    "smollm-instruct": {
+      "repo": "HuggingFaceTB/SmolLM-135M-Instruct",
+      "revision": "b5f4b394abe60fe0e4d666139e57bfce520302a9",
+      "suite": "instruction"
+    }
+  },
+  "protocol": {
+    "id": "ethiel-cpu-en-v1",
+    "dtype": "float32",
+    "context_tokens": 2048,
+    "base_format": "raw",
+    "instruct_format": "checkpoint native chat template, explicit system: You are a helpful assistant.",
+    "few_shot_format": "question and gold completion pairs separated by two newlines, in a single user message in instruction mode",
+    "selection": "ascending SHA-256 of ASCII ethiel-cpu-en-v1|task|config|split|row_index; take first k, excluding the scored row if in same split",
+    "choice_metric": "sum conditional continuation log probabilities divided by characters excluding one initial space",
+    "generation": "greedy, EOS plus task-specific text stop markers; no left truncation",
+    "generation_caps": {
+      "triviaqa": 20,
+      "gsm8k": 256,
+      "bbh": 256,
+      "ifeval": 1280,
+      "mt_bench": 256
+    },
+    "question_stops": [
+      "\nQuestion:",
+      "Question:",
+      "Question"
+    ],
+    "aggregation": {
+      "arc": "macro-average of two configs",
+      "bbh": "macro-average over 27 subsets",
+      "ifeval_average": "arithmetic mean of strict prompt and strict instruction accuracy (Ethiel definition, compare only against rerun)",
+      "mt_bench": "mean valid 1–10 rating over all 160 turns; invalid output fails the cell"
+    }
+  }
+}

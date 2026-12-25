@@ -1,0 +1,82 @@
+name: Ethiel CPU reference benchmarks
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/ethiel-reference-eval.yml']
+permissions:
+  contents: read
+jobs:
+  cells:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          c=json.load(open('configs/smollm2-shaped-english-eval.json'))
+          matrix=[dict(reference=r, task=t) for r,p in c['references'].items() for t in c[p['suite']+'_suite']]
+          print('matrix='+json.dumps({'include':matrix},separators=(',',':')))
+          PY
+  evaluate:
+    needs: cells
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.cells.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      EVAL_THREADS: '4'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      REFERENCE: ${{ matrix.reference }}
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only evaluation dependencies
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install -r scripts/eval/requirements.txt
+          pip check
+          python -m nltk.downloader punkt punkt_tab
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Run pinned reference cell
+        run: |
+          if [[ "$TASK" == mt_bench ]]; then
+            bash scripts/eval/start-judge.sh "$RUNNER_TEMP/judge" > "$RUNNER_TEMP/judge.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true; tail -40 "$RUNNER_TEMP/judge.log"' EXIT
+            timeout 20m bash -c 'while ! curl -fsS http://127.0.0.1:8180/health >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 3; done' -- "$pid"
+          fi
+          python scripts/eval/reference.py --reference "$REFERENCE" --task "$TASK" \
+            --recipe-root "$RUNNER_TEMP/smollm" --out "results/$REFERENCE/$TASK.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.reference }}-${{ matrix.task }}
+          path: results/
+          if-no-files-found: error
+  verify-scorecard:
+    needs: evaluate
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+          merge-multiple: true
+      - run: python3 scripts/eval/scorecard.py results >> "$GITHUB_STEP_SUMMARY"
