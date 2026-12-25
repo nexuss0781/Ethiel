@@ -1,6 +1,6 @@
 # Step 2 — native Ethiel 135M data audit
 
-**Status:** The bounded Step 2 data preparation and audit passed. Both pilot datasets were materialized and read back on CPU; the [pilot lock](../configs/ethiel-135m-pilot-lock.json) freezes their hashes. No native model weights or optimizer were initialized. Private materialization and lock verification remain required on the runner before any separately authorized preflight.
+**Status:** The bounded Step 2 data preparation and audit passed. Both pilot datasets were materialized and read back on CPU; the [pilot lock](../configs/ethiel-135m-pilot-lock.json) freezes their hashes. The data-only runs initialized no weights or optimizer. The later [CPU preflight](ethiel-135m-cpu-preflight.md) independently rebuilt and checked the pretraining inputs against this lock before training.
 
 ## Verified inputs
 
