@@ -153,6 +153,7 @@ const report={schema:'ethiel.pretrain-pilot.v1',status:'prepared-no-optimizer',m
   vocab:config.target_vocab_entries,tokenizerTrainingMembershipSha256:digest(seedRows.map(r=>r.hash).join('\n')),sources:all.map(x=>x.audit),files,validationContexts,
   limitations:['English, PII and boilerplate are heuristic screens. Exact digests and prefix/suffix anchors do not detect every paraphrase.', 'Source-level license metadata is not a claim of permission to publicly redistribute the prepared content.']};
 await writeFile(join(out,'pretraining-pilot-manifest.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
+console.log(`::notice::Verified ${report.vocab} native vocab entries; tokenizer SHA-256 ${files.tokenizer.sha256}; train quotas ${all.map(x=>x.audit.targets.train).join('/')}; public overlaps rejected ${all.map(x=>x.audit.rejected.publicOverlap).join('/')}.`);
 }
 main().catch(e=>{
   console.error(`::error::pretrain preparation failed: ${e.message.replace(/https?:\/\/[^\s]+/g,'[url omitted]').replace(/[\r\n]+/g,' ')}`);

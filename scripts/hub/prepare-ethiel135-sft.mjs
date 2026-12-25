@@ -122,6 +122,7 @@ for(const split of keys) {
 }
 await writeFile(join(out,'sft-pilot-manifest.json'),JSON.stringify({schema:'ethiel.sft-pilot.v1',status:'prepared-no-optimizer',sources:report,files,
   tokenizerSha256:base.files.tokenizer.sha256,mixtureSha256:base.mixtureSha256,exclusionsSha256:base.exclusionsSha256},null,2)+'\n',{flag:'wx'});
+console.log(`::notice::Verified SFT train quotas ${report.map(x=>x.splits.train.targets).join('/')}; public overlaps rejected ${report.map(x=>x.overlap).join('/')}.`);
 }
 main().catch(e=>{
   console.error(`::error::sft preparation failed: ${e.message.replace(/https?:\/\/[^\s]+/g,'[url omitted]').replace(/[\r\n]+/g,' ')}`);

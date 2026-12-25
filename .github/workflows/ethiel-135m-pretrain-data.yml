@@ -1,4 +1,4 @@
-name: Prepare the audited Ethiel 135M pretraining pilot
+name: Prepare and verify Ethiel 135M pilot data
 on:
   workflow_dispatch:
   push:
@@ -9,6 +9,8 @@ permissions:
   actions: read
 jobs:
   prepare:
+    env:
+      LC_ALL: C.UTF-8
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -35,6 +37,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: ethiel-135m-pretraining-pilot-audit
+          name: ethiel-135m-pilot-audit
           path: prepared/*pilot-manifest.json
+          retention-days: 30
           if-no-files-found: error
