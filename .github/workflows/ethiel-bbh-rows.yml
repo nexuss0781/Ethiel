@@ -1,0 +1,95 @@
+name: Complete the last SmolLM BBH rows
+on:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-bbh-rows.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: check
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, subprocess
+          repo=os.environ['GITHUB_REPOSITORY']; names=set()
+          for run in (51765485317,51776472956,51789858603,51810553774):
+              data=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{run}/artifacts?per_page=100']))
+              names.update(a['name'] for a in data['artifacts'] if not a['expired'])
+          assert {'smollm-instruct-bbh-part-1','smollm-instruct-bbh-part-2'} <= names
+          needed='smollm-instruct-bbh' not in names
+          print('needed='+str(needed).lower())
+          PY
+  compute:
+    needs: gate
+    if: needs.gate.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        micro: [0, 1, 2, 3]
+    env:
+      MICRO: ${{ matrix.micro }}
+      EVAL_THREADS: '4'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install frozen environment and prompt source
+        run: |
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Score fixed row ranges with the full reference pool
+        run: python scripts/eval/shard_bbh_rows.py --i "$MICRO" --recipe-root "$RUNNER_TEMP/smollm" --out range.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbh-row-range-${{ matrix.micro }}
+          path: range.json
+          if-no-files-found: error
+  join:
+    needs: compute
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bbh-row-range-*
+          path: row-parts
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51810553774'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: smollm-instruct-bbh-part-[12]
+          path: micro-parts
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '51789858603'
+          github-token: ${{ github.token }}
+          pattern: smollm-instruct-bbh-part-[12]
+          path: original-parts
+      - name: Verify 27 complete configs; preserve both finished partitions
+        run: python3 scripts/eval/shard_bbh_rows.py --parts row-parts --micro-parts micro-parts --original-parts original-parts --out results/smollm-instruct/bbh.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smollm-instruct-bbh
+          path: results/
+          if-no-files-found: error
