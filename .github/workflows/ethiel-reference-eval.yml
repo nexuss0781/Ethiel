@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ['.github/workflows/ethiel-reference-eval.yml', 'scripts/eval/requirements.txt']
+    paths: ['.github/workflows/ethiel-reference-eval.yml', 'scripts/eval/requirements.txt', 'scripts/eval/reference.py']
 permissions:
   contents: read
 jobs:
@@ -40,7 +40,7 @@ jobs:
     needs: cells
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 12
       matrix: ${{ fromJSON(needs.cells.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340

@@ -28,10 +28,10 @@ def demonstrations(task, config, split, count, shots, exclude=None):
 
 
 def rating(text):
-    ratings = re.findall(r'\[\[(10|[1-9])\]\]', text)
-    if len(ratings) != 1:
-        raise ValueError(f'judge did not emit exactly one valid rating: {text!r}')
-    return int(ratings[0])
+    result = json.loads(text)
+    if not isinstance(result, dict) or set(result) != {'rating'} or type(result['rating']) is not int or not 1 <= result['rating'] <= 10:
+        raise ValueError('judge did not emit exactly one integer rating in 1–10')
+    return result['rating']
 
 
 class Model:
@@ -48,7 +48,10 @@ class Model:
         self.eos = self.model.generation_config.eos_token_id
         self.pad = self.tokenizer.pad_token_id
         if self.pad is None:
-            self.pad = self.tokenizer.eos_token_id
+            self.tokenizer.pad_token = self.tokenizer.eos_token
+            self.pad = self.tokenizer.pad_token_id
+        if self.pad is None:
+            raise ValueError('model tokenizer has neither a pad token nor an EOS token')
 
     def render(self, text):
         if not self.chat:
@@ -58,22 +61,30 @@ class Model:
                                                   tokenize=False, add_generation_prompt=True)
 
     def predict(self, batch, cap, stops):
+        by_budget = {}
+        for i, text in enumerate(batch):
+            length = len(self.tokenizer.encode(text, add_special_tokens=False))
+            budget = min(cap, PROTOCOL['context_tokens'] - length)
+            if budget < 1:
+                raise ValueError('prompt does not fit context')
+            by_budget.setdefault(budget, []).append((i, text))
         self.tokenizer.padding_side = 'left'
-        encoded = self.tokenizer(batch, return_tensors='pt', add_special_tokens=False, padding=True)
-        length = encoded.input_ids.shape[1]
-        if length >= PROTOCOL['context_tokens']:
-            raise ValueError('prompt does not fit context')
-        # Fit long prompts without truncating evidence or exceeding the declared context.
-        budget = min(cap, PROTOCOL['context_tokens'] - length)
+        results = [None] * len(batch)
         criteria = question_criteria(self.tokenizer, tuple(stops)) if stops else None
-        with self.torch.inference_mode():
-            generated = self.model.generate(**encoded, max_new_tokens=budget, do_sample=False,
-                                            pad_token_id=self.pad, eos_token_id=self.eos,
-                                            stopping_criteria=criteria)
-        for text in self.tokenizer.batch_decode(generated[:, length:], skip_special_tokens=True):
-            for stop in stops:
-                text = text.split(stop, 1)[0]
-            yield text
+        for budget, indexed in by_budget.items():
+            encoded = self.tokenizer([text for _, text in indexed], return_tensors='pt',
+                                     add_special_tokens=False, padding=True)
+            length = encoded.input_ids.shape[1]
+            with self.torch.inference_mode():
+                generated = self.model.generate(**encoded, max_new_tokens=budget, do_sample=False,
+                                                pad_token_id=self.pad, eos_token_id=self.eos,
+                                                stopping_criteria=criteria)
+            outputs = self.tokenizer.batch_decode(generated[:, length:], skip_special_tokens=True)
+            for (i, _), text in zip(indexed, outputs):
+                for stop in stops:
+                    text = text.split(stop, 1)[0]
+                results[i] = text
+        yield from results
 
     def score(self, items):
         """Batch choices; move trailing prompt whitespace into the continuation for BPE."""
@@ -113,6 +124,14 @@ def batches(rows, size):
 
 def rows_for(task, conf, spec, split):
     from datasets import load_dataset
+    if 'parquet' in spec:
+        from huggingface_hub import hf_hub_download
+        source = spec['parquet']
+        path = Path(hf_hub_download(spec['repo'], source['path'], revision=spec['revision'], repo_type='dataset'))
+        with path.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != source['sha256']:
+                raise ValueError('dataset parquet hash mismatch')
+        return load_dataset('parquet', data_files={split: str(path)}, split=split)
     return load_dataset(spec['repo'], conf, revision=spec['revision'], split=split, trust_remote_code=True)
 
 
@@ -139,8 +158,7 @@ def public_cell(model, task, spec, limit, single_config=None):
         n = min(len(dataset), limit) if limit else len(dataset)
         if not n:
             raise ValueError('empty dataset')
-        # Using one example at a time for generation makes its context budget independent of other examples.
-        for group in batches(range(n), 1 if task in GEN else 8):
+        for group in batches(range(n), 12 if task in GEN else 8):
             docs = [prompt(dict(dataset[i])) for i in group]
             queries = []
             for i, d in zip(group, docs):
@@ -217,9 +235,13 @@ def mt_cell(model, spec, limit):
                       'question_2':turn, 'answer_2':reply}
             if 'math' in preset:
                 values.update(ref_answer=refs[qid][i], ref_answer_1=refs[qid][0], ref_answer_2=refs[qid][i])
+            schema = {'type':'object', 'properties':{'rating':{'type':'integer','enum':list(range(1,11))}},
+                      'required':['rating'], 'additionalProperties':False}
             body = {'model':'ethiel-eval-judge', 'temperature':0, 'seed':42, 'max_tokens':spec['judge']['max_new_tokens'],
+                    'response_format':{'type':'json_schema','json_schema':{'name':'judge_rating','strict':True,'schema':schema}},
                     'messages':[{'role':'system','content':p['system_prompt']},
-                                {'role':'user','content':p['prompt_template'].format(**values)}]}
+                                {'role':'user','content':p['prompt_template'].format(**values) +
+                                 '\nOutput only a JSON object with a single integer rating from 1 to 10, e.g. {"rating": 7}. No explanation.'}]}
             with urlopen(Request(judge_url, json.dumps(body).encode(), {'Content-Type':'application/json'}), timeout=300) as stream:
                 output = json.load(stream)['choices'][0]['message']['content']
             results.append({'question_id':qid,'turn':i+1,'rating':rating(output)})

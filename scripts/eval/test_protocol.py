@@ -21,8 +21,8 @@ class ProtocolTest(unittest.TestCase):
             demonstrations('bbh','word_sorting','train',3,3,exclude=1)
 
     def test_judge(self):
-        self.assertEqual(rating('Good response. [[10]]'), 10)
-        for bad in ('[[0]]','[[11]]','[3]','[[2]] [[3]]'):
+        self.assertEqual(rating('{"rating":10}'), 10)
+        for bad in ('{"rating":0}','{"rating":11}','[3]','{"rating":true}','{"rating":2,"extra":3}'):
             with self.assertRaises(ValueError):
                 rating(bad)
 

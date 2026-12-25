@@ -10,12 +10,18 @@
   "tasks": {
     "hellaswag": {
       "repo": "Rowan/hellaswag",
-      "revision": "6002345709e0801764318f06bf06ce1e7d1a1fe3",
+      "revision": "218ec52e09a7e7462a5400043bb9a69a41d06b76",
       "configs": [
         "default"
       ],
       "split": "validation",
-      "shots": 0
+      "shots": 0,
+      "historical_revision": "6002345709e0801764318f06bf06ce1e7d1a1fe3",
+      "parquet": {
+        "path": "data/validation-00000-of-00001.parquet",
+        "sha256": "899813071e1e95efafec90f856e1987d2150fa4d020fc005df6962c259f660cd"
+      },
+      "note": "Use this official Hub validation parquet directly; the historical loader depends on a removed GitHub file."
     },
     "arc": {
       "repo": "allenai/ai2_arc",
@@ -152,12 +158,12 @@
         "repo": "Qwen/Qwen2.5-7B-Instruct-GGUF",
         "revision": "bb5d59e06d9551d752d08b292a50eb208b07ab1f",
         "quantization": "Q4_K_M",
-        "mode": "local CPU, blinded single-answer 1–10; report separately from published MT-Bench",
+        "mode": "local CPU, blinded single-answer, schema-constrained JSON rating integer 1–10; report separately from published MT-Bench",
         "files": {
           "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf": "dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db",
           "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf": "539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a"
         },
-        "max_new_tokens": 256,
+        "max_new_tokens": 48,
         "runtime": "llama.cpp b13710",
         "context_tokens": 8192
       }
@@ -217,13 +223,13 @@
     }
   },
   "protocol": {
-    "id": "ethiel-cpu-en-v1",
+    "id": "ethiel-cpu-en-v2",
     "dtype": "float32",
     "context_tokens": 2048,
     "base_format": "raw",
     "instruct_format": "checkpoint native chat template, explicit system: You are a helpful assistant.",
     "few_shot_format": "question and gold completion pairs separated by two newlines, in a single user message in instruction mode",
-    "selection": "ascending SHA-256 of ASCII ethiel-cpu-en-v1|task|config|split|row_index; take first k, excluding the scored row if in same split",
+    "selection": "ascending SHA-256 of ASCII ethiel-cpu-en-v2|task|config|split|row_index; take first k, excluding the scored row if in same split",
     "choice_metric": "sum conditional continuation log probabilities divided by characters excluding one initial space",
     "generation": "greedy, EOS plus task-specific text stop markers; no left truncation",
     "generation_caps": {
