@@ -34,6 +34,7 @@ def native(tok, *argv):
     env = dict(os.environ, OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='2', OMP_DYNAMIC='FALSE')
     env.pop('HF_TOKEN', None)
     env.pop('GH_TOKEN', None)
+    env.pop('ETHIEL_135M_TRAINING_READ_TOKEN', None)
     out = subprocess.check_output(['./build/ethiel', *map(str, argv), '--tokenizer', str(tok), '--threads', '2'],
                                   env=env, text=True)
     print(out, end='', flush=True)

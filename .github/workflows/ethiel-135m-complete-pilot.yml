@@ -1,0 +1,155 @@
+name: Ethiel 135M — complete the locked pretraining pass
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-complete-pilot.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ethiel-135m-complete-locked-pilot
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    name: Check scoped access and freeze the exact remaining windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      dataset_revision: ${{ steps.data.outputs.dataset_revision }}
+      recipient: ${{ steps.key.outputs.recipient }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the dedicated read-only credential before starting any optimizer jobs
+        env:
+          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ETHIEL_135M_TRAINING_READ_TOKEN" ]]; then
+            echo '::error::Set ETHIEL_135M_TRAINING_READ_TOKEN to a fine-grained read-only token for the private training model repository only.'
+            exit 1
+          fi
+          python3 -m venv "$RUNNER_TEMP/campaign"
+          "$RUNNER_TEMP/campaign/bin/pip" install -q huggingface-hub==0.36.0
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py probe --run "$GITHUB_RUN_ID" --path first-audit.json
+      - uses: ./.github/actions/ethiel-locked-pretrain
+        with:
+          actions-token: ${{ github.token }}
+      - name: Reproduce the original plan and reconcile it against the archived first round
+        run: |
+          set -euo pipefail
+          python3 -B scripts/data/ethiel135_matrix.py plan --run 51839669453 --data prepared --work first-work --out first-plan
+          python3 -B scripts/data/ethiel135_campaign.py bootstrap --run "$GITHUB_RUN_ID" --data prepared \
+            --first-plan first-plan/plan.json --first-audit first-audit.json --out staged
+      - id: data
+        name: Privately stage verified shards once for all continuation jobs
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py publish-inputs --run "$GITHUB_RUN_ID" \
+            --plan staged/campaign.json --path staged
+      - id: key
+        name: Provision the public recipient for encrypted partition handoffs
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_custody.py provision --run "$GITHUB_RUN_ID" \
+            --identity "$RUNNER_TEMP/matrix.identity"
+          rm -f "$RUNNER_TEMP/matrix.identity"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-campaign-plan
+          path: staged/campaign.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+  round2:
+    needs: bootstrap
+    uses: ./.github/workflows/ethiel-135m-matrix-continuation-round.yml
+    with:
+      round: 2
+      dataset_revision: ${{ needs.bootstrap.outputs.dataset_revision }}
+      parent_revision: 5bb740969aef18865356e72bc0ee3774b3766975
+      recipient: ${{ needs.bootstrap.outputs.recipient }}
+    secrets:
+      reader: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+      custody: ${{ secrets.HF_TOKEN }}
+  round3:
+    needs: [bootstrap, round2]
+    uses: ./.github/workflows/ethiel-135m-matrix-continuation-round.yml
+    with:
+      round: 3
+      dataset_revision: ${{ needs.bootstrap.outputs.dataset_revision }}
+      parent_revision: ${{ needs.round2.outputs.checkpoint_revision }}
+      recipient: ${{ needs.bootstrap.outputs.recipient }}
+    secrets:
+      reader: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+      custody: ${{ secrets.HF_TOKEN }}
+  round4:
+    needs: [bootstrap, round3]
+    uses: ./.github/workflows/ethiel-135m-matrix-continuation-round.yml
+    with:
+      round: 4
+      dataset_revision: ${{ needs.bootstrap.outputs.dataset_revision }}
+      parent_revision: ${{ needs.round3.outputs.checkpoint_revision }}
+      recipient: ${{ needs.bootstrap.outputs.recipient }}
+    secrets:
+      reader: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+      custody: ${{ secrets.HF_TOKEN }}
+  round5:
+    needs: [bootstrap, round4]
+    uses: ./.github/workflows/ethiel-135m-matrix-continuation-round.yml
+    with:
+      round: 5
+      dataset_revision: ${{ needs.bootstrap.outputs.dataset_revision }}
+      parent_revision: ${{ needs.round4.outputs.checkpoint_revision }}
+      recipient: ${{ needs.bootstrap.outputs.recipient }}
+    secrets:
+      reader: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+      custody: ${{ secrets.HF_TOKEN }}
+  round6:
+    needs: [bootstrap, round5]
+    uses: ./.github/workflows/ethiel-135m-matrix-continuation-round.yml
+    with:
+      round: 6
+      dataset_revision: ${{ needs.bootstrap.outputs.dataset_revision }}
+      parent_revision: ${{ needs.round5.outputs.checkpoint_revision }}
+      recipient: ${{ needs.bootstrap.outputs.recipient }}
+    secrets:
+      reader: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+      custody: ${{ secrets.HF_TOKEN }}
+  verify_completion:
+    name: Confirm the complete pass and measure held-out validation
+    needs: [bootstrap, round6]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-campaign-plan
+          path: metadata
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - name: Read back the final locked model and matching held-out validation data
+        env:
+          DATASET_REV: ${{ needs.bootstrap.outputs.dataset_revision }}
+          FINAL_REV: ${{ needs.round6.outputs.checkpoint_revision }}
+          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.ETHIEL_135M_TRAINING_READ_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py final-inputs --run "$GITHUB_RUN_ID" \
+            --plan metadata/campaign.json --path inputs --dataset-revision "$DATASET_REV" --parent-revision "$FINAL_REV"
+      - name: Score the same held-out records before and after continuation without publishing model bytes
+        run: |
+          python3 -B scripts/data/ethiel135_campaign.py report --run "$GITHUB_RUN_ID" --plan metadata/campaign.json --inputs inputs --out report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-complete-pretraining-pass-audit
+          path: report/complete.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

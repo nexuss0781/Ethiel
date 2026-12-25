@@ -1,0 +1,130 @@
+name: One chained Ethiel 135M matrix round
+on:
+  workflow_call:
+    inputs:
+      round:
+        required: true
+        type: number
+      dataset_revision:
+        required: true
+        type: string
+      parent_revision:
+        required: true
+        type: string
+      recipient:
+        required: true
+        type: string
+    secrets:
+      reader:
+        required: true
+      custody:
+        required: true
+    outputs:
+      checkpoint_revision:
+        value: ${{ jobs.assemble.outputs.checkpoint_revision }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    name: Round ${{ inputs.round }} CPU owner ${{ matrix.owner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        owner: ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19']
+    env:
+      ROUND: ${{ inputs.round }}
+      OWNER: ${{ matrix.owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-campaign-plan
+          path: metadata
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - name: Retrieve only this owner shard, tokenizer, and exact prior checkpoint
+        env:
+          DATASET_REV: ${{ inputs.dataset_revision }}
+          PARENT_REV: ${{ inputs.parent_revision }}
+          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.reader }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py inputs --run "$GITHUB_RUN_ID" \
+            --round "$ROUND" --owner "$OWNER" --plan metadata/campaign.json --path inputs \
+            --dataset-revision "$DATASET_REV" --parent-revision "$PARENT_REV"
+      - name: Train the next non-overlapping locked record window
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          python3 -B scripts/data/ethiel135_campaign.py train --run "$GITHUB_RUN_ID" --round "$ROUND" --owner "$OWNER" \
+            --plan metadata/campaign.json --inputs inputs --out sealed --recipient "$RECIPIENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r${{ inputs.round }}-owner-${{ matrix.owner }}
+          path: sealed/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+  assemble:
+    name: Verify and privately checkpoint round ${{ inputs.round }}
+    needs: train
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      checkpoint_revision: ${{ steps.archive.outputs.checkpoint_revision }}
+    env:
+      ROUND: ${{ inputs.round }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-campaign-plan
+          path: metadata
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: r${{ inputs.round }}-owner-*
+          path: round-results
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - name: Retrieve the verified parent and tokenizer
+        env:
+          DATASET_REV: ${{ inputs.dataset_revision }}
+          PARENT_REV: ${{ inputs.parent_revision }}
+          ETHIEL_135M_TRAINING_READ_TOKEN: ${{ secrets.reader }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py inputs --run "$GITHUB_RUN_ID" \
+            --round "$ROUND" --plan metadata/campaign.json --path inputs --dataset-revision "$DATASET_REV" --parent-revision "$PARENT_REV"
+      - name: Retrieve only the run-specific decryption identity in custody
+        env:
+          HF_TOKEN: ${{ secrets.custody }}
+        run: |
+          umask 077
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_custody.py identity --run "$GITHUB_RUN_ID" \
+            --identity "$RUNNER_TEMP/matrix.identity"
+      - name: Assemble exactly twenty matching partitions and verify target accounting
+        run: |
+          set -euo pipefail
+          mkdir owners
+          for idx in {00..19}; do mv "round-results/r${ROUND}-owner-$idx" "owners/owner-$idx"; done
+          python3 -B scripts/data/ethiel135_campaign.py assemble --run "$GITHUB_RUN_ID" --round "$ROUND" \
+            --plan metadata/campaign.json --inputs inputs --results owners --identity "$RUNNER_TEMP/matrix.identity" --out output
+          rm -f "$RUNNER_TEMP/matrix.identity"
+      - name: Privately archive and read back the candidate before unlocking the next round
+        id: archive
+        env:
+          HF_TOKEN: ${{ secrets.custody }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/data/ethiel135_campaign_store.py publish-round --run "$GITHUB_RUN_ID" \
+            --round "$ROUND" --plan metadata/campaign.json --path output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: round-${{ inputs.round }}-coverage
+          path: output/state.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

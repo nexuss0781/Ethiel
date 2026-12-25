@@ -23,6 +23,7 @@ Usage: ethiel COMMAND [--key value ...]
   export --tokenizer FILE --checkpoint FILE --out FILE [.safetensors or .safetensors.index.json] [--shard-mib N | --shard-count N]
   inspect --tokenizer FILE --checkpoint FILE
   dataset-info --tokenizer FILE --data FILE
+  record-window --tokenizer FILE --data FILE --seed N --offset N --records N
   shard-data --tokenizer FILE --data FILE --out DIRECTORY [--count 20]
   verify-shards --tokenizer FILE --data FILE --dir DIRECTORY [--count 20] [--max-target-gap N]
   init --tokenizer FILE --config FILE --out FILE
@@ -229,7 +230,7 @@ int main(int argc,char** argv) {
         if(argc<2 || std::string(argv[1])=="--help") { usage(); return 0; }
         std::string cmd=argv[1];
         check(cmd=="tokenizer" || cmd=="prepare" || cmd=="filter-sft" || cmd=="pretrain-lengths" || cmd=="pretrain" || cmd=="finetune" || cmd=="resume" ||
-              cmd=="init" || cmd=="assemble" || cmd=="partition-info" || cmd=="shard-data" || cmd=="verify-shards" || cmd=="dataset-info" || cmd=="eval" || cmd=="export" || cmd=="inspect" || cmd=="generate" || cmd=="chat","unknown command: "+cmd);
+              cmd=="init" || cmd=="assemble" || cmd=="partition-info" || cmd=="shard-data" || cmd=="verify-shards" || cmd=="dataset-info" || cmd=="record-window" || cmd=="eval" || cmd=="export" || cmd=="inspect" || cmd=="generate" || cmd=="chat","unknown command: "+cmd);
         auto f=cli(argc,argv); U threads=number(take(f,"threads","0"));
 #ifdef _OPENMP
         if(threads) { check(threads<=1024,"too many CPU threads"); omp_set_dynamic(0); omp_set_num_threads(threads); }
@@ -296,6 +297,15 @@ int main(int argc,char** argv) {
                 auto dir=required(f,"dir"), limit=take(f,"max_target_gap"); unused(f);
                 verify_shards(source,dir,tok,count,limit.empty()?UINT64_MAX:number(limit),std::cout);
             }
+        } else if(cmd=="record-window") {
+            auto path=required(f,"data"); const auto seed=number(required(f,"seed"));
+            const auto offset=number(required(f,"offset")), count=number(required(f,"records")); unused(f);
+            Dataset data(path,tok);
+            check(count && uint64_t(offset)+count<=data.size(),"record window exceeds the first pass");
+            Order order(data.size(),seed); uint64_t targets=0;
+            for(uint64_t i=offset;i<uint64_t(offset)+count;++i) targets+=data.target_count(order.at(i));
+            std::cout<<"window dataset="<<data.identity<<" seed="<<seed<<" offset="<<offset<<" records="<<count
+                     <<" targets="<<targets<<'\n';
         } else if(cmd=="dataset-info") {
             auto path=required(f,"data"); unused(f); Dataset data(path,tok);
             std::cout<<"phase="<<name(data.phase)<<" records="<<data.size()<<" targets="<<data.supervised<<" context="<<data.context<<" identity="<<data.identity<<'\n';

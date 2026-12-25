@@ -20,6 +20,12 @@ count=$("$b" filter-sft "${t[@]}" --context 64 --target-counts 1 < examples/sft.
 "$b" dataset-info "${t[@]}" --data "$d/sft.ethdata" | grep -E " targets=$count "
 printf '%s\t%s\n' 'user:List two items.' 'assistant:1. Salt\n2. Pepper' |
     "$b" filter-sft "${t[@]}" --context 2 --target-counts 1 | grep -x 0
+w1=$("$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 0 --records 3)
+w2=$("$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 3 --records 5)
+[[ $((${w1##*=}+${w2##*=})) == $("$b" dataset-info "${t[@]}" --data "$d/pretrain.ethdata" | sed -E 's/.* targets=([0-9]+) .*/\1/') ]]
+if "$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 8 --records 1; then
+    echo 'record-window accepted data past the end of the pass' >&2; exit 1
+fi
 p=("${t[@]}" --data "$d/pretrain.ethdata")
 v=(--val "$d/pretrain-val.ethdata" --eval-every 0 --log-every 0)
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --out "$d/pre.ethckpt"
