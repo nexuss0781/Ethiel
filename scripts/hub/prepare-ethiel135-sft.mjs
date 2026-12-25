@@ -51,7 +51,8 @@ for(const [i,source] of plan.sources.entries()) {
   check(listing.license,'Missing SFT repository license');
   const quota=plan.pilot_target_tokens*source.percent/100;
   const stats={source,license:listing.license,scanned:0,invalid:0,pii:0,overlap:0,duplicate:0,context:0,unclassified:0,wikiTitleOverlap:0,blockedAbstentions:0,
-    splits:Object.fromEntries(keys.map(k=>[k,{targets:0,records:0,abstentions:0,multiturn:0}]))};
+    splits:Object.fromEntries(keys.map(k=>[k,{targets:0,records:0,abstentions:0,multiturn:0,groups:0,components:{}}]))};
+  const familyCounts=new Map();
   const complete=()=>stats.splits.train.targets>=quota-256 && stats.splits.validation.records>=80 && stats.splits.test.records>=80;
   for(const f of listing.files) {
     if(complete()) break;
@@ -60,7 +61,7 @@ for(const [i,source] of plan.sources.entries()) {
       const stop=Math.min(start+stride,read.rows), fields=isSquad?['title','context','question','answers']:['source','messages'];
       if(!isSquad) {
         const origin=await read.read(start,stop,['source']);
-        if(!origin.some(x=>source.source_allowlist.includes(x.source))) {stats.unclassified+=origin.length;continue;}
+        if(!origin.some(x=>source.source_allowlist.includes(x.source))) {stats.scanned+=origin.length;stats.unclassified+=origin.length;continue;}
       }
       const chunk=await read.read(start,stop,fields), candidates=[];
       for(const [j,row] of chunk.entries()) {
@@ -94,10 +95,15 @@ for(const [i,source] of plan.sources.entries()) {
         if(seen.has(row.h)||(!isSquad&&prefixes.has(row.prefix))){++stats.duplicate;continue;}
         const s=stats.splits[row.split];
         if(row.split==='train'?s.targets+len>quota:s.records>=96)continue;
+        const members=familyCounts.get(row.prefix)??0;
+        if(row.split!=='train'&&members>=16)continue;
         if(row.missing&&s.abstentions+1>Math.floor((s.records+1)*.25)){++stats.blockedAbstentions;continue;}
         check(!groups.has(row.prefix)||groups.get(row.prefix)===row.split,'SFT family crossed splits');
         groups.set(row.prefix,row.split);seen.add(row.h);prefixes.add(row.prefix);
         chosen[row.split].push(row); s.targets+=len;++s.records;if(row.missing)++s.abstentions;if(row.assistantTurns>1)++s.multiturn;
+        if(!members)++s.groups;
+        familyCounts.set(row.prefix,members+1);
+        s.components[row.origin]=(s.components[row.origin]??0)+len;
       }
     }
   }

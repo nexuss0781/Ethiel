@@ -90,7 +90,7 @@ for(const [i,src] of plan.sources.entries()) {
         if(domain) domains.set(domain,(domains.get(domain)??0)+size);
         if(template) templates.set(template,(templates.get(template)??0)+1);
         if(split==='train') audit.bytes+=size;
-        rows[split].push({text,hash,group:digest(group),file:file.path,row:first+j});
+        rows[split].push({text,hash,group:digest(group),file:file.path,row:first+j,...(i===2?{pageId:String(row.id)}:{})});
       }
     }
   }
@@ -117,7 +117,7 @@ seedRows.sort((a,b)=>a.hash.localeCompare(b.hash));
 await writeFile(seedPath,text(seedRows),{flag:'wx'});
 const trained=run(['tokenizer','--input',seedPath,'--out',tok,'--vocab',String(config.target_vocab_entries),'--max-bytes','18100000']);
 check(trained.includes(`vocab=${config.target_vocab_entries}\n`),'Native BPE did not reach the exact vocabulary target');
-const files={tokenizer:await fileFacts(tok)}, selected=Object.fromEntries(safeKeys.map(k=>[k,[]]));
+const files={tokenizer:await fileFacts(tok)}, validationContexts={}, selected=Object.fromEntries(safeKeys.map(k=>[k,[]]));
 for(const {rows,audit,target} of all) for(const split of safeKeys) {
   const counts=run(['pretrain-lengths','--tokenizer',tok],text(rows[split])).trim().split('\n').map(Number);
   check(counts.length===rows[split].length,'Native target counts do not match candidate rows');
@@ -140,10 +140,17 @@ for(const split of safeKeys) {
   files[split]={...await fileFacts(path),...actual,documents:list.length,
     selectionSha256:digest(list.map(({text,...record})=>JSON.stringify(record)).join('\n'))};
   console.log(`::notice::Native pretraining ${split}: ${list.length} documents, ${actual.records} records, ${actual.targets} targets.`);
+  if(split==='validation') for(const context of plan.validation_contexts.filter(c=>c!==plan.training_record_context)) {
+    const validation=join(out,`validation-${context}.ethdata`);
+    run(['prepare','--phase','pretrain','--input','-','--tokenizer',tok,'--out',validation,'--context',String(context)],text(list));
+    const info=datasetInfo(bin,tok,validation);
+    check(info.context===context&&info.targets===expected,'Validation repack changed the target set');
+    validationContexts[context]={...await fileFacts(validation),...info,selectionSha256:files[split].selectionSha256};
+  }
 }
 await writeFile(join(out,'wiki-groups.tmp'),[...new Set(safeKeys.flatMap(k=>all[2].rows[k].map(r=>r.group)))].sort().join('\n')+'\n',{flag:'wx'});
 const report={schema:'ethiel.pretrain-pilot.v1',status:'prepared-no-optimizer',mixtureSha256:digest(mixture),exclusionsSha256:index.sha256,
-  vocab:config.target_vocab_entries,tokenizerTrainingMembershipSha256:digest(seedRows.map(r=>r.hash).join('\n')),sources:all.map(x=>x.audit),files,
+  vocab:config.target_vocab_entries,tokenizerTrainingMembershipSha256:digest(seedRows.map(r=>r.hash).join('\n')),sources:all.map(x=>x.audit),files,validationContexts,
   limitations:['English, PII and boilerplate are heuristic screens. Exact digests and prefix/suffix anchors do not detect every paraphrase.', 'Source-level license metadata is not a claim of permission to publicly redistribute the prepared content.']};
 await writeFile(join(out,'pretraining-pilot-manifest.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 }
