@@ -9,7 +9,7 @@ The [protocol manifest](../configs/smollm2-shaped-english-eval.json) pins the be
 - For likelihood tasks, score continuation log probabilities normalized by character count. For generative tasks, use greedy decoding, the recorded stops and limits, and the chosen task-specific match or IFEval verifier. No over-context prompt is silently truncated. Use the same explicit system text on both instruction references, formatted with each checkpoint's native template.
 - This is a **same-protocol Ethiel comparison**, not a claim to recover the upstream model-card numbers. The MMLU row is `cais/mmlu` cloze, not MMLU-Pro. IFEval reports all four rates; the local average is the mean of the strict prompt and strict instruction rates. MT-Bench uses the pinned local Qwen judge on the CPU, so it is reported separately from published judge scores.
 
-[Reference run](https://github.com/nexuss0781/Ethiel/actions/runs/51757188310) · [Verified Hugging Face attribution edit](https://github.com/nexuss0781/Ethiel/actions/runs/51757188336)
+[Full reference run (scores pending)](https://github.com/nexuss0781/Ethiel/actions/runs/51758243912) · [Smoke test](https://github.com/nexuss0781/Ethiel/actions/runs/51757975000) · [Verified Hugging Face attribution edit](https://github.com/nexuss0781/Ethiel/actions/runs/51757188336)
 
 ## Conversational development and sealed final test
 
