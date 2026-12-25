@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {canon,inventory,reader} from './audit-ethiel135-data.mjs';
 import {check,datasetInfo,digest,fileFacts} from './dataset-metadata.mjs';
 
+async function main() {
 const [out,indexDir]=process.argv.slice(2);
 check(out&&indexDir,'Usage: node prepare-ethiel135-pretrain.mjs OUT EXCLUSIONS_DIR');
 const mixture=await readFile('configs/smollm2-shaped-english-data.json','utf8');
@@ -12,7 +13,7 @@ const config=JSON.parse(mixture), plan=config.pretraining, n=plan.pilot_target_t
 check(n===10000000 && plan.training_record_context===256 && plan.sources.map(s=>s.percent).join(',')==='60,25,15','Unexpected pilot plan');
 const index=JSON.parse(await readFile(join(indexDir,'public-exclusion-manifest.json'),'utf8'));
 const rawIndex=await readFile(join(indexDir,'public-exclusion-sha256.txt'),'ascii');
-check(index.schema==='ethiel.public-exclusions.v1' && index.private_suite_accessed===false && digest(rawIndex)===index.sha256,'Public exclusion index mismatch');
+check(index.schema==='ethiel.public-exclusions.v1' && index.protocol==='ethiel-cpu-en-v2' && index.private_suite_accessed===false && index.sha256==='fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735' && digest(rawIndex)===index.sha256,'Public exclusion index mismatch');
 const exclusion=new Set(rawIndex.trimEnd().split('\n'));
 check(exclusion.size===index.digests && Object.keys(index.rows_by_task).length>=12,'Exclusion index incomplete');
 await mkdir(out,{recursive:true});
@@ -47,7 +48,7 @@ for(const [i,src] of plan.sources.entries()) {
     if(audit.bytes>=byteCap && rows.validation.length>=20 && rows.test.length>=20) break;
     const read=await reader(src,file,i);
     const fields=['text',...read.columns.filter(x=>['id','title','url','int_score','score'].includes(x))];
-    if(i===0) check(fields.includes('url') && (fields.includes('int_score')||fields.includes('score')),'FineWeb provenance fields missing');
+    if(i===0) check(fields.includes('url') && (fields.includes('int_score')||fields.includes('score')),`FineWeb provenance fields missing; schema: ${read.columns.join(',')}`);
     const blocks=Math.ceil(read.rows/640);
     const indices=[...new Set([0,1,2].map(j=>parseInt(rank(file.path+'|'+j).slice(0,8),16)%blocks))];
     audit.files.push({path:file.path,contentSha256:file.contentSha256,blocks:indices});
@@ -84,7 +85,7 @@ for(const [i,src] of plan.sources.entries()) {
       }
     }
   }
-  check(audit.bytes>=byteCap && rows.validation.length>=20&&rows.test.length>=20,`Source ${i} did not supply required bounded candidate volume`);
+  check(audit.bytes>=byteCap && rows.validation.length>=20&&rows.test.length>=20,`Source ${i} exhausted bounded candidates: ${audit.bytes}/${byteCap} bytes, ${rows.validation.length}/${rows.test.length} held-out docs; ${JSON.stringify(audit.rejected)}`);
   console.log(`::notice::Pretraining candidates ${i}: ${audit.bytes} train bytes; ${rows.validation.length} validation and ${rows.test.length} test documents.`);
   all.push({rows,audit,target});
 }
@@ -117,7 +118,7 @@ for(const {rows,audit,target} of all) for(const split of safeKeys) {
     if(split==='train' && total+len>target) continue;
     selected[split].push({...row,source:audit.source.config}); total+=len;
   }
-  if(split==='train') check(target-total<=Math.max(...counts),'Unable to fill the source target quota');
+  if(split==='train') check(target-total<=counts.reduce((a,b)=>Math.max(a,b),0),'Unable to fill the source target quota');
   audit.targets[split]=total;
 }
 for(const split of safeKeys) {
@@ -131,7 +132,13 @@ for(const split of safeKeys) {
     selectionSha256:digest(list.map(({text,...record})=>JSON.stringify(record)).join('\n'))};
   console.log(`::notice::Native pretraining ${split}: ${list.length} documents, ${actual.records} records, ${actual.targets} targets.`);
 }
+await writeFile(join(out,'wiki-groups.tmp'),[...new Set(safeKeys.flatMap(k=>selected[k].filter(r=>r.source==='20231101.en').map(r=>r.group)))].sort().join('\n')+'\n',{flag:'wx'});
 const report={schema:'ethiel.pretrain-pilot.v1',status:'prepared-no-optimizer',mixtureSha256:digest(mixture),exclusionsSha256:index.sha256,
   vocab:config.target_vocab_entries,tokenizerTrainingMembershipSha256:digest(seedRows.map(r=>r.hash).join('\n')),sources:all.map(x=>x.audit),files,
   limitations:['English, PII and boilerplate are heuristic screens. Exact digests and prefix/suffix anchors do not detect every paraphrase.', 'Source-level license metadata is not a claim of permission to publicly redistribute the prepared content.']};
 await writeFile(join(out,'pretraining-pilot-manifest.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
+}
+main().catch(e=>{
+  console.error(`::error::pretrain preparation failed: ${e.message.replace(/https?:\/\/[^\s]+/g,'[url omitted]').replace(/[\r\n]+/g,' ')}`);
+  process.exitCode=1;
+});

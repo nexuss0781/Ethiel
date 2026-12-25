@@ -28,8 +28,11 @@ jobs:
       - run: make -j4 build/ethiel && python3 tests/tokenizer-train-parity.py ./build/ethiel
       - name: Curate, tokenize, and verify native pretraining splits without training weights
         run: node scripts/hub/prepare-ethiel135-pretrain.mjs prepared exclusions
+      - name: Verify and assemble native SFT splits using the same tokenizer
+        run: node scripts/hub/prepare-ethiel135-sft.mjs prepared exclusions
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: ethiel-135m-pretraining-pilot-audit
-          path: prepared/pretraining-pilot-manifest.json
+          path: prepared/*pilot-manifest.json
           if-no-files-found: error
