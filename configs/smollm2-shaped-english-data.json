@@ -8,9 +8,43 @@
     "unit": "next-token targets after Ethiel tokenization",
     "training_record_context": 256,
     "sources": [
-      {"dataset": "HuggingFaceTB/smollm-corpus", "revision": "3ba9d605774198c5868892d7a8deda78031a781f", "config": "fineweb-edu-dedup", "split": "train", "percent": 60, "purpose": "Deduplicated English educational web prose; prefer high educational scores and cap repeated domains."},
-      {"dataset": "HuggingFaceTB/smollm-corpus", "revision": "3ba9d605774198c5868892d7a8deda78031a781f", "config": "cosmopedia-v2", "split": "train", "percent": 25, "purpose": "Synthetic explanatory prose; keep the generated text, not the generator prompts, and cap template repetition."},
-      {"dataset": "wikimedia/wikipedia", "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa", "config": "20231101.en", "split": "train", "percent": 15, "purpose": "Edited English factual prose; keep article IDs and group every chunk from a title together."}
+      {
+        "dataset": "HuggingFaceTB/smollm-corpus",
+        "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+        "config": "fineweb-edu-dedup",
+        "split": "train",
+        "percent": 60,
+        "purpose": "Deduplicated English educational web prose; prefer high educational scores and cap repeated domains."
+      },
+      {
+        "dataset": "HuggingFaceTB/smollm-corpus",
+        "revision": "3ba9d605774198c5868892d7a8deda78031a781f",
+        "config": "cosmopedia-v2",
+        "split": "train",
+        "percent": 25,
+        "purpose": "Synthetic explanatory prose; keep the generated text, not the generator prompts, and cap template repetition."
+      },
+      {
+        "dataset": "wikimedia/wikipedia",
+        "revision": "b04c8d1ceb2f5cd4588862100d08de323dccfbaa",
+        "config": "20231101.en",
+        "split": "train",
+        "percent": 15,
+        "purpose": "Edited English factual prose; keep article IDs and group every chunk from a title together."
+      }
+    ],
+    "milestones_consumed_targets": [
+      10000000,
+      100000000,
+      1000000000,
+      3000000000
+    ],
+    "hard_ceiling_consumed_targets": 3000000000,
+    "later_record_context": 512,
+    "validation_contexts": [
+      256,
+      512,
+      2048
     ]
   },
   "supervised_finetuning": {
@@ -18,9 +52,40 @@
     "unit": "assistant targets including end-of-turn after Ethiel tokenization",
     "training_record_context": 512,
     "sources": [
-      {"dataset": "HuggingFaceTB/smol-smoltalk", "revision": "f73fe857d519ff6ac5af2ea67c4d3834da7b8bcc", "config": "default", "split": "train", "percent": 60, "purpose": "Small-model English dialogue, rewriting, summaries and short instruction following. Retain useful genuine multi-turn rows."},
-      {"dataset": "allenai/tulu-3-sft-mixture", "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be", "config": "default", "split": "train", "percent": 25, "source_allowlist": ["Tulu 3 Persona IF", "OpenAssistant Guanaco"], "purpose": "Short constraint following and human assistant examples. Match the named subsets against actual source values before selection. Reject all unclassified origins."},
-      {"dataset": "rajpurkar/squad_v2", "revision": "3ffb306f725f7d2ce8394bc1873b24868140c412", "config": "squad_v2", "split": "train", "percent": 15, "purpose": "Grounded short answers; verify answer spans, split by title, cap shared no-answer strings and audit missing-answer labels."}
-    ]
-  }
+      {
+        "dataset": "HuggingFaceTB/smol-smoltalk",
+        "revision": "f73fe857d519ff6ac5af2ea67c4d3834da7b8bcc",
+        "config": "default",
+        "split": "train",
+        "percent": 60,
+        "purpose": "Small-model English dialogue, rewriting, summaries and short instruction following. Retain useful genuine multi-turn rows."
+      },
+      {
+        "dataset": "allenai/tulu-3-sft-mixture",
+        "revision": "b14afda60f1bbebe55d5d2fa1e4df5042f97f8be",
+        "config": "default",
+        "split": "train",
+        "percent": 25,
+        "source_allowlist": [
+          "Tulu 3 Persona IF",
+          "OpenAssistant Guanaco"
+        ],
+        "purpose": "Short constraint following and human assistant examples. Match the named subsets against actual source values before selection. Reject all unclassified origins."
+      },
+      {
+        "dataset": "rajpurkar/squad_v2",
+        "revision": "3ffb306f725f7d2ce8394bc1873b24868140c412",
+        "config": "squad_v2",
+        "split": "train",
+        "percent": 15,
+        "purpose": "Grounded short answers; verify answer spans, split by title, cap shared no-answer strings and audit missing-answer labels."
+      }
+    ],
+    "qualifying_mixture_unique_target_tokens": 3000000,
+    "max_passes_over_qualifying_mixture": 2,
+    "hard_ceiling_consumed_targets": 6000000
+  },
+  "weight_initialization": "random-new-ethiel-weights",
+  "target_parameters": 134515008,
+  "target_vocab_entries": 49152
 }

@@ -1,0 +1,31 @@
+name: Audit pinned Ethiel 135M training sources
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/3ae032a1-ethiel']
+    paths: ['.github/workflows/ethiel-135m-data-audit.yml']
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --prefix scripts/hub
+      - name: Read pinned metadata and bounded samples without publishing content
+        run: node scripts/hub/audit-ethiel135-data.mjs '${{ matrix.source }}' reports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-135m-source-${{ matrix.source }}
+          path: reports/
+          if-no-files-found: error
