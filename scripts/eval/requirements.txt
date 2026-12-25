@@ -3,6 +3,7 @@ accelerate==1.1.1
 datasets==3.2.0
 huggingface-hub==0.26.5
 numpy==1.26.4
+pyarrow==18.1.0
 fsspec==2024.9.0
 word2number==1.1
 lighteval[extended_tasks] @ git+https://github.com/huggingface/lighteval@ea46419a93fb390e8f694f7c6c64c1e684487c9d

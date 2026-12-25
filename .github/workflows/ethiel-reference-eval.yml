@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    paths: ['.github/workflows/ethiel-reference-eval.yml']
+    paths: ['.github/workflows/ethiel-reference-eval.yml', 'scripts/eval/requirements.txt']
 permissions:
   contents: read
 jobs:
