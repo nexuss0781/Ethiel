@@ -1,6 +1,11 @@
 name: Ethiel CPU reference benchmarks
 on:
   workflow_dispatch:
+    inputs:
+      smoke:
+        description: Run diagnostics only (never a baseline)
+        type: boolean
+        default: false
   push:
     paths: ['.github/workflows/ethiel-reference-eval.yml']
 permissions:
@@ -10,16 +15,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      smoke: ${{ steps.matrix.outputs.smoke }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: matrix
+        env:
+          SMOKE: ${{ (github.event_name == 'push' || inputs.smoke) && '1' || '0' }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json
+          import json, os
           c=json.load(open('configs/smollm2-shaped-english-eval.json'))
           matrix=[dict(reference=r, task=t) for r,p in c['references'].items() for t in c[p['suite']+'_suite']]
+          if os.environ['SMOKE'] == '1':
+              matrix=[m for m in matrix if m['reference'].startswith('smollm2-') and m['task'] in ('arc','ifeval','gsm8k') and not (m['reference']=='smollm2-base' and m['task']=='gsm8k')]
+          print('smoke='+os.environ['SMOKE'])
           print('matrix='+json.dumps({'include':matrix},separators=(',',':')))
           PY
   evaluate:
@@ -36,6 +47,7 @@ jobs:
       HF_HUB_DISABLE_TELEMETRY: '1'
       REFERENCE: ${{ matrix.reference }}
       TASK: ${{ matrix.task }}
+      SMOKE: ${{ needs.cells.outputs.smoke }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,16 +72,30 @@ jobs:
             trap 'kill "$pid" 2>/dev/null || true; tail -40 "$RUNNER_TEMP/judge.log"' EXIT
             timeout 20m bash -c 'while ! curl -fsS http://127.0.0.1:8180/health >/dev/null 2>&1; do kill -0 "$1" || exit 1; sleep 3; done' -- "$pid"
           fi
+          extra=()
+          if [[ "$SMOKE" == 1 ]]; then extra+=(--limit 2); fi
           python scripts/eval/reference.py --reference "$REFERENCE" --task "$TASK" \
-            --recipe-root "$RUNNER_TEMP/smollm" --out "results/$REFERENCE/$TASK.json"
+            --recipe-root "$RUNNER_TEMP/smollm" --out "results/$REFERENCE/$TASK.json" "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/eval-cell.log"
+      - name: Annotate diagnostic failures
+        if: ${{ failure() }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/eval-cell.log" ]]; then
+            python3 - "$RUNNER_TEMP/eval-cell.log" <<'PY'
+          import re,sys
+          from pathlib import Path
+          text=Path(sys.argv[1]).read_text()
+          for line in [s for s in text.splitlines() if re.search(r'^[\w.]+(?:Error|Exception):',s)][-3:]:
+              print("::error::"+line.replace("%","%25")[:1000])
+          PY
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.reference }}-${{ matrix.task }}
           path: results/
           if-no-files-found: error
   verify-scorecard:
-    needs: evaluate
-    if: ${{ always() }}
+    needs: [cells, evaluate]
+    if: ${{ always() && needs.cells.outputs.smoke == '0' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
