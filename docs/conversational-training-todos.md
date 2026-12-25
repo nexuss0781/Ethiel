@@ -2,7 +2,7 @@
 
 ## Native Ethiel 135M: execution order
 
-**Next up: prepare and audit the training data.** Step 1 is complete: all 34 reference cells are verified in the [CPU scorecard](ethiel-cpu-reference-scorecard.md), and the [final conversation packet](../configs/ethiel-final-eval-commitment.json) is sealed under private custody. No Ethiel training has started.
+**In progress: prepare and audit the training data.** Step 1 is complete: all 34 reference cells are verified in the [CPU scorecard](ethiel-cpu-reference-scorecard.md), and the [final conversation packet](../configs/ethiel-final-eval-commitment.json) is sealed under private custody. See the [Step 2 audit](ethiel-135m-data-audit.md) for evidence and remaining gates. No Ethiel model training has started.
 
 1. [x] **Freeze benchmarks and validation.** Use the [benchmark manifest](../configs/smollm2-shaped-english-eval.json) to pin dataset splits, reference checkpoints, prompts, scoring, few-shot examples, and decoding limits. Rerun the reference models on the same protocol. Author a separate development suite and seal the final conversational cases before any optimizer update. Keep cloze MMLU separate from MMLU-Pro and local MT-Bench scores separate from the published scores.
 2. [ ] **Prepare and audit data; then run the CPU preflight.** Use the [training manifest](../configs/smollm2-shaped-english-data.json) to verify provenance and licenses, remove duplicates and benchmark overlaps, freeze training/validation splits, and fit Ethiel's tokenizer on training text only. Record target counts, mixture shares, exclusions, and hashes. Run the **64-update preflight**; verify checkpoint/resume, throughput, memory, and disk requirements before committing to the next stage.

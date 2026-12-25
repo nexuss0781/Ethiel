@@ -1,6 +1,6 @@
 {
   "schema": "ethiel.english-successor-mixture.v1",
-  "status": "selected-not-materialized-not-trained",
+  "status": "pinned-sources-audited-pilot-preparation-pending",
   "model_config": "configs/smollm2-shaped-135m-cpu.conf",
   "seed": 42,
   "pretraining": {
@@ -67,10 +67,10 @@
         "split": "train",
         "percent": 25,
         "source_allowlist": [
-          "Tulu 3 Persona IF",
-          "OpenAssistant Guanaco"
+          "ai2-adapt-dev/personahub_ifdata_manual_seed_v3_29980"
         ],
-        "purpose": "Short constraint following and human assistant examples. Match the named subsets against actual source values before selection. Reject all unclassified origins."
+        "purpose": "Short constraint-following conversations. The sampled OASST1-converted label does not establish Guanaco lineage, so it is not admitted. Preserve Tulu's 25% target share using the verified Persona IF subset.",
+        "subset_provenance": "allenai/tulu-3-sft-personas-instruction-following (ODC-BY)"
       },
       {
         "dataset": "rajpurkar/squad_v2",

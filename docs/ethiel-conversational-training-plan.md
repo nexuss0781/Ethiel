@@ -24,7 +24,7 @@ The [machine-readable manifest](../configs/smollm2-shaped-english-data.json) rec
 | Pretrain | Cosmopedia v2 | 25% | 750M consumed |
 | Pretrain | English Wikipedia (2023-11) | 15% | 450M consumed |
 | SFT | Smol-SmolTalk (short English instruction and dialogue) | 60% | 1.80M unique |
-| SFT | Tülu 3 (allowlisted Persona IF and OpenAssistant Guanaco only) | 25% | 750K unique |
+| SFT | Tülu 3 (verified Persona IF subset only; Guanaco lineage unverified) | 25% | 750K unique |
 | SFT | SQuAD 2.0 (grounded extractive answers and balanced abstention) | 15% | 450K unique |
 
 Prefer English educational prose with clean source provenance. Suppress template duplicates and boilerplate, cap repeated domains and synthetic forms, screen for personal data, and audit sampled rows. Group Wikipedia and SQuAD by normalized title, group conversation paraphrases by family, and deduplicate across phases as well as within each corpus. Exclude benchmark items, answers and near duplicates from all training and tokenizer-fitting data. Pin hashes of prepared native splits, retain attribution and review source-level redistribution terms. Audit assistant mask, answer boundaries and EOT; do not turn all missing-information examples into one high-frequency target. No preference-tuning stage is budgeted initially.
