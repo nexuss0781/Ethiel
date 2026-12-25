@@ -17,6 +17,7 @@ jobs:
       REFERENCE_RUN_ID: '51765485317'
       RECOVERY_RUN_ID: '51776472956'
       SHARD_RUN_ID: '51789858603'
+      LAST_RUN_ID: '51800573645'
       PRIVATE_SEAL_RUN_ID: '51765525247'
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -36,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ $(gh run view "$PRIVATE_SEAL_RUN_ID" --json conclusion --jq .conclusion) == success ]]
-          python3 scripts/eval/collect_references.py "$RUNNER_TEMP/ethiel-reference-results" "$REFERENCE_RUN_ID" "$RECOVERY_RUN_ID" "$SHARD_RUN_ID"
+          python3 scripts/eval/collect_references.py "$RUNNER_TEMP/ethiel-reference-results" "$REFERENCE_RUN_ID" "$RECOVERY_RUN_ID" "$SHARD_RUN_ID" "$LAST_RUN_ID"
       - name: Verify all 34 cells and record the completed checklist gate
         run: |
           set -euo pipefail
@@ -55,9 +56,12 @@ jobs:
           shard_sha=$(gh run view "$SHARD_RUN_ID" --json headSha --jq .headSha)
           [[ "$shard_sha" == 9ef1e8621c1eb8a6a168f6bc582d6e8c9f25cc4a ]]
           git diff --exit-code "$shard_sha" HEAD -- configs/smollm2-shaped-english-eval.json scripts/eval/reference.py scripts/eval/shard_reference.py
+          last_sha=$(gh run view "$LAST_RUN_ID" --json headSha --jq .headSha)
+          [[ "$last_sha" == f16b6948c70c8631120d52b35a60da8c10c6b754 ]]
+          git diff --exit-code "$last_sha" HEAD -- configs/smollm2-shaped-english-eval.json scripts/eval/reference.py scripts/eval/reference_fast.py scripts/eval/shard_reference.py scripts/eval/shard_last_reference.py
           {
             printf '# Ethiel same-protocol CPU reference scorecard\n\n'
-            printf '[Reference run](https://github.com/%s/actions/runs/%s), [targeted recovery](https://github.com/%s/actions/runs/%s), and [complete shard assemblies](https://github.com/%s/actions/runs/%s). Percent except MT-Bench, which is out of 10 using the local judge. None of these scores are from Ethiel-trained weights.\n' "$GITHUB_REPOSITORY" "$REFERENCE_RUN_ID" "$GITHUB_REPOSITORY" "$RECOVERY_RUN_ID" "$GITHUB_REPOSITORY" "$SHARD_RUN_ID"
+            printf '[Reference run](https://github.com/%s/actions/runs/%s), [targeted recovery](https://github.com/%s/actions/runs/%s), and [SmolLM shard assemblies](https://github.com/%s/actions/runs/%s), and [SmolLM2 shard assemblies](https://github.com/%s/actions/runs/%s). Percent except MT-Bench, which is out of 10 using the local judge. None of these scores are from Ethiel-trained weights.\n' "$GITHUB_REPOSITORY" "$REFERENCE_RUN_ID" "$GITHUB_REPOSITORY" "$RECOVERY_RUN_ID" "$GITHUB_REPOSITORY" "$SHARD_RUN_ID" "$GITHUB_REPOSITORY" "$LAST_RUN_ID"
             python3 scripts/eval/scorecard.py "$RUNNER_TEMP/ethiel-reference-results"
           } > docs/ethiel-cpu-reference-scorecard.md
           cat docs/ethiel-cpu-reference-scorecard.md >> "$GITHUB_STEP_SUMMARY"
