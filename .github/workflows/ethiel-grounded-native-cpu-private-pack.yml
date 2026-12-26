@@ -78,7 +78,7 @@ jobs:
   lock:
     needs: pack
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:

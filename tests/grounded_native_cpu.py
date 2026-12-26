@@ -2,6 +2,7 @@
 """Native 3B plan and data-only preparation: quota balance, no replay, byte readback."""
 from collections import Counter
 import copy
+from types import SimpleNamespace
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,8 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/fresh'))
 from campaign import AUDITS,digest,dump,fact,lock_corpus,pack_bucket,read,read_lock
+from native_cpu_bundles import build_round, owner_bytes, seal_index
+from native_cpu_round import CKPT, STATE, TOK, Pass, capacity, file_fact
 from native_cpu import DEFAULT,FIXTURES,compile_plan,corpus_cfg,materialize,native_info,rows_for,verify
 
 
@@ -32,9 +35,11 @@ def test_plan(cfg):
         assert counts[k]*p['width']==p['total_targets']*share//100
 
 
-def test_materialize(cfg,tmp):
+def test_materialize(cfg,tmp, runtime=False):
     binary=ROOT/'build/ethiel'; data=tmp/'approved'; data.mkdir(); out=tmp/'prepared'
     c=copy.deepcopy(cfg); c['schema']=FIXTURES; c['model']['vocab']=263
+    c['model'].update(context=16,dim=16,layers=1,heads=2,kv_heads=1,hidden=32,parameters=6560)
+    c['training']['data_context']=16
     c['training'].update(target_tokens=800,targets_per_record=4,owners=2,records_per_owner_round=40)
     for s in c['sources']:
         s['unique_floor']=800*s['share']//100
@@ -61,6 +66,18 @@ def test_materialize(cfg,tmp):
     materialize(data,out,p,lock,sha,binary,2,2,[1]) # out-of-order preparation is safe
     materialize(data,out,p,lock,sha,binary,1,3,[0,1])
     assert verify(out,p,sha)['targets']==800
+    transport=tmp/'transport'
+    entries=[build_round(data,transport,p,lock,r) for r in range(1,4)]
+    assert len(read(seal_index(transport,p,sha,entries))['rounds'])==3
+    for rnd,entry in enumerate(entries,1):
+        for owner in p['owner_matrix']:
+            raw=tmp/'slice.u16'; raw.write_bytes(owner_bytes(transport,p,rnd,owner,entry))
+            dest=tmp/'slice.ethdata'; dest.unlink(missing_ok=True)
+            subprocess.run([binary,'import-packed','--tokenizer',tok,'--input',raw,'--out',dest,
+                            '--targets-per-row','4','--context','16'],check=True,stdout=subprocess.DEVNULL)
+            assert digest(dest)==digest(out/f'round-{rnd:04}'/f'train-{owner:02}.ethdata')
+    if runtime:
+        test_runtime(recipe, tmp, transport, tok, entries, binary)
     damaged=out/'round-0002'/'train-01.ethdata'
     damaged.write_bytes(damaged.read_bytes()[:-1]+b'x')
     try:
@@ -74,8 +91,54 @@ def test_materialize(cfg,tmp):
     assert got.returncode!=0 and b'truncated packed record' in got.stderr and not bad.exists()
 
 
+def rejects(fn, message):
+    try:
+        fn()
+    except ValueError as e:
+        assert message in str(e), str(e)
+    else:
+        raise AssertionError('invalid state accepted')
+
+
+def test_runtime(recipe,tmp,transport,tok,entries,binary):
+    c=Pass(recipe)
+    inputs=tmp/'inputs'; inputs.mkdir(); (inputs/TOK).write_bytes(tok.read_bytes())
+    b={'recipe_sha256':c.recipe_sha,'runtime_sha256':c.runtime_sha,'tokenizer':file_fact(tok)}
+    dump(inputs/'binding.json',b)
+    caps={'schema':'ethiel.grounded-native-capacity.v1','status':'approved','repository':'nexuss0781/Ethiel',
+          'runner':'ubuntu-24.04','binding':b,'github_usage_confirmed':True,'approval_reference':'software test only',
+          **{key:c.runtime['minimum_'+key] for key in ('runner_hours','private_storage_bytes','round_queue_slots')}}
+    rejects(lambda:capacity(c,b,{**caps,'round_queue_slots':19}),'insufficient approved')
+    rejects(lambda:capacity(c,b,{**caps,'binding':{}}),'does not apply')
+    capacity(c,b,caps)
+    a=SimpleNamespace(inputs=inputs,out=tmp/'init',binary=binary)
+    a.out.mkdir(); c.init(a)
+    key=tmp/'age.key'; subprocess.run(['age-keygen','-o',key],check=True)
+    a.recipient=subprocess.check_output(['age-keygen','-y',key],text=True).strip()
+    a.key=key; a.run_id='test'
+    parent=a.out
+    for rnd,entry in enumerate(entries,1):
+        a.round=rnd
+        for name in (CKPT,STATE):
+            (inputs/name).write_bytes((parent/name).read_bytes())
+        rejects(lambda:c.check_state(read(inputs/STATE),b,rnd),'stale parent')
+        a.results=tmp/f'results-{rnd}'; a.results.mkdir()
+        for owner in c.owners:
+            a.owner=owner; a.out=a.results/f'owner-{owner:02}'; a.out.mkdir()
+            (inputs/'owner.u16').write_bytes(owner_bytes(transport,c.p,rnd,owner,entry))
+            c.train(a)
+        rc=a.out/'receipt.json'; original=read(rc)
+        dump(rc,{**original,'targets':original['targets']-1})
+        a.out=tmp/f'assemble-{rnd}'; a.out.mkdir()
+        rejects(lambda:c.assemble(a),'bad owner receipt')
+        dump(rc,original); c.assemble(a)
+        c.check_state(read(a.out/STATE),b,rnd)
+        parent=a.out
+    assert read(parent/STATE)['status']=='complete-unqualified' and read(parent/STATE)['cumulative_targets']==800
+
+
 if __name__=='__main__':
     cfg=read(DEFAULT); test_plan(cfg)
     with tempfile.TemporaryDirectory() as d:
-        test_materialize(cfg,Path(d))
+        test_materialize(cfg,Path(d),runtime='--runtime' in sys.argv)
     print('Verified all 1,172 rounds and native data-only packing, balance and tamper checks.')

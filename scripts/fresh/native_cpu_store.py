@@ -9,6 +9,7 @@ import sys
 
 from campaign import ROOT, artifact, digest, dump, fact, intake, lock_corpus, read, require
 from native_cpu import DEFAULT, compile_plan, corpus_cfg, native_info
+from native_cpu_bundles import build_round, seal_index
 
 sys.path.insert(0,str(ROOT/'scripts/data'))
 from ethiel135_campaign_store import archive, remote, revision, writer
@@ -90,12 +91,23 @@ def run(a):
     if a.mode=='publish-lock':
         lock=a.root/'corpus.lock.json'; data=read(lock)
         require(data['intake_sha256']==a.intake_sha256 and data['recipe_sha256']==sha,'wrong corpus lock identity')
-        files=[('corpus.lock.json',lock),('intake.json',a.root/'intake.json')]
+        bundle_root=a.root/'transport'
+        entries=[]
+        # Each marker makes a failed publication safely resumable. All bytes are
+        # checked by the consumer against the index at the final immutable revision.
+        for lo in range(1,len(p['rounds'])+1,32):
+            batch=[build_round(a.root,bundle_root,p,data,r) for r in range(lo,min(lo+32,len(p['rounds'])+1))]
+            entries.extend(batch)
+            mark=f'batch-{lo:04}.json'
+            dump(bundle_root/mark,batch)
+            archive(api,token,base,[(x['path'],bundle_root/x['path']) for x in batch]+[(mark,bundle_root/mark)],mark)
+        index=seal_index(bundle_root,p,digest(lock),entries)
+        files=[('corpus.lock.json',lock),('intake.json',a.root/'intake.json'),('bundle-index.json',index)]
         for key in ('tokenizer','validation'):
             files.append((data[key]['path'],artifact(a.root,data[key])))
         rev=archive(api,token,base,files,'corpus.lock.json')
         dump(a.receipts/'corpus-lock-receipt.json',{'revision':rev,'corpus_lock_sha256':digest(lock),
-            'private_prefix':base,'intake_sha256':a.intake_sha256,'training_started':False,'targets_planned':p['total_targets']})
+            'private_prefix':base,'bundle_index_sha256':digest(index),'intake_sha256':a.intake_sha256,'training_started':False,'targets_planned':p['total_targets']})
 
 
 if __name__=='__main__':

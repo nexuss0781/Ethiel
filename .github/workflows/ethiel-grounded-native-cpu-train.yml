@@ -1,0 +1,178 @@
+name: Ethiel Grounded 3B — resume verified native CPU rounds
+on:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-native-cpu-train.yml'
+  workflow_dispatch:
+    inputs:
+      pass_id:
+        description: Initialized private pass identifier
+        type: string
+        required: true
+      round:
+        description: Exact next round (1–1172)
+        type: number
+        required: true
+      through_round:
+        description: Inclusive stop (at most 16 rounds per dispatch, including the first)
+        type: number
+        required: true
+      capacity_revision:
+        description: Pinned private commit containing owner-approved capacity.json
+        type: string
+        required: true
+      capacity_sha:
+        description: SHA-256 of the exact approved capacity.json bytes
+        type: string
+        required: true
+      authorize:
+        description: Type START-GROUNDED-3B to authorize optimization
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ethiel-grounded-native-3b
+  cancel-in-progress: false
+env:
+  PASS_ID: ${{ inputs.pass_id }}
+  ROUND: ${{ inputs.round }}
+  END_ROUND: ${{ inputs.through_round }}
+  CAPACITY_REVISION: ${{ inputs.capacity_revision }}
+  CAPACITY_SHA: ${{ inputs.capacity_sha }}
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+jobs:
+  registration:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/fresh/native_cpu.py plan --out "$RUNNER_TEMP/plan.json"
+  gate:
+    if: github.repository == 'nexuss0781/Ethiel' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      parent: ${{ steps.gate.outputs.parent_revision }}
+      matrix: ${{ steps.gate.outputs.matrix }}
+      recipient: ${{ steps.gate.outputs.recipient }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require launch authorization and a bounded round range
+        env:
+          AUTHORIZE: ${{ inputs.authorize }}
+        run: |
+          [[ "$AUTHORIZE" == START-GROUNDED-3B && "$GITHUB_REF_TYPE" == branch ]]
+          python3 -B - <<'PY'
+          import os, sys
+          sys.path.insert(0,'scripts/fresh')
+          from native_cpu_round import Pass
+          p=Pass()
+          lo,hi=map(int,(os.environ['ROUND'],os.environ['END_ROUND']))
+          assert 1<=lo<=hi<=len(p.p['rounds']) and hi-lo<p.runtime['max_rounds_per_dispatch_chain']
+          PY
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - id: gate
+        name: Verify capacity and pin the immediately preceding private checkpoint
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py gate --round "$ROUND" \
+              --pass-id "$PASS_ID" --capacity-revision "$CAPACITY_REVISION" --capacity-sha "$CAPACITY_SHA"
+  train:
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.gate.outputs.matrix) }}
+    env:
+      OWNER: ${{ matrix.owner }}
+      PARENT: ${{ needs.gate.outputs.parent }}
+      RECIPIENT: ${{ needs.gate.outputs.recipient }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-grounded-native-offline.sh build
+      - name: Fetch only the pinned parent and this round's verified data bundle
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py inputs --path inputs --pass-id "$PASS_ID" \
+              --round "$ROUND" --owner "$OWNER" --parent-revision "$PARENT"
+      - run: |
+          bash scripts/ci/ethiel-grounded-native-offline.sh train --run-id "$GITHUB_RUN_ID" \
+              --round "$ROUND" --owner "$OWNER" --recipient "$RECIPIENT"
+          printf 'owner_name=owner-%02d\n' "$OWNER" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.owner_name }}
+          path: offline-output/train/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  assemble:
+    needs: [gate, train]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      PARENT: ${{ needs.gate.outputs.parent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-grounded-native-offline.sh build
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: owner-*
+          path: results
+      - name: Retrieve the exact parent and decrypting identity for assembly only
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py inputs --path inputs --pass-id "$PASS_ID" \
+              --round "$ROUND" --parent-revision "$PARENT" --key "$RUNNER_TEMP/grounded.identity"
+      - run: |
+          bash scripts/ci/ethiel-grounded-native-offline.sh assemble --run-id "$GITHUB_RUN_ID" --round "$ROUND"
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/grounded.identity"
+      - name: Advance one round atomically, only with a complete verified successor
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py publish-round --pass-id "$PASS_ID" \
+              --round "$ROUND" --path offline-output/assemble
+  next:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: write
+    steps:
+      - name: Remove encrypted worker artifacts after checkpoint readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq '.artifacts[] | select(.name | test("^owner-[0-9]{2}$")) | .id')
+          for id in $ids; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --silent; done
+      - name: Continue only within the authorized range after private checkpoint readback
+        if: inputs.round < inputs.through_round
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run ethiel-grounded-native-cpu-train.yml --ref "$GITHUB_REF_NAME" \
+              -f pass_id="$PASS_ID" -f round="$((ROUND+1))" -f through_round="$END_ROUND" \
+              -f capacity_revision="$CAPACITY_REVISION" -f capacity_sha="$CAPACITY_SHA" -f authorize=START-GROUNDED-3B
