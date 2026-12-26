@@ -55,13 +55,15 @@ def main(a):
     head=revision(api.model_info(REPO,token=token).sha)
     if a.mode=='probe':
         found=api.file_exists(REPO,f'{PREFIX}/intake/intake.json',revision=head,token=token)
-        print(f'Approved intake location exists: {str(found).lower()}. Presence alone is not approval.')
+        report={'intake_present':found,'production_training_started':False,'approved_manifest_header':False}
         if found:
             path=remote(f'{PREFIX}/intake/intake.json',head,token)
             require(path.stat().st_size<=16*1024*1024,'intake manifest exceeds size limit')
             d=read(path)
             if d.get('recipe_sha256')==Pass().recipe_sha and d.get('status')=='approved':
-                print(f'Intake candidate revision: {head}; manifest SHA-256: {digest(path)}. Full audit/pack still required.')
+                report.update(approved_manifest_header=True,intake_revision=head,intake_sha256=digest(path))
+        dump(a.path,report)
+        print(f'Approved intake location exists: {str(found).lower()}. Presence alone is not approval.')
         return
     c=Pass()
     require(re.fullmatch('[a-z0-9][a-z0-9-]{0,47}',a.pass_id or ''),'invalid pass ID')

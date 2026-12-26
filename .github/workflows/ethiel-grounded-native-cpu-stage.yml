@@ -47,7 +47,13 @@ jobs:
           "$RUNNER_TEMP/campaign/bin/pip" install -q huggingface-hub==0.36.0
       - env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: '"$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe'
+        run: '"$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe --path intake-probe.json'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grounded-intake-probe
+          path: intake-probe.json
+          if-no-files-found: error
+          retention-days: 2
   initialize:
     if: github.repository == 'nexuss0781/Ethiel' && github.event_name == 'workflow_dispatch' && inputs.pass_id != ''
     runs-on: ubuntu-24.04
