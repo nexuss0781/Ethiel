@@ -1,19 +1,62 @@
-name: Ethiel Grounded — verify Actions dispatch access
+name: Ethiel Grounded — dispatch preparation from approved private intake
 on:
   push:
     paths:
       - '.github/workflows/ethiel-grounded-dispatch-check.yml'
+  workflow_dispatch:
 permissions: {}
+concurrency:
+  group: ethiel-grounded-preparation-dispatch
+  cancel-in-progress: false
 jobs:
-  probe-dispatch:
+  discover:
     if: github.repository == 'nexuss0781/Ethiel' && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.discover.outputs.status }}
+      revision: ${{ steps.discover.outputs.intake_revision }}
+      sha: ${{ steps.discover.outputs.intake_sha256 }}
+      pass_id: ${{ steps.discover.outputs.pass_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - id: discover
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: '"$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_intake_store.py --discover'
+  no-intake:
+    name: Reviewed private inventory is missing (no preparation dispatched)
+    if: needs.discover.outputs.status == 'absent'
+    needs: discover
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'Stage reviewed-inputs.json and its reviewed source files in private custody.'
+  dispatch:
+    if: needs.discover.outputs.status == 'reviewed'
+    needs: discover
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Dispatch only the read-only intake probe (no inputs or training)
+      - name: Dispatch only pinned corpus preparation and random initialization
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run ethiel-grounded-native-cpu-stage.yml --ref "$GITHUB_REF_NAME"
+          INTAKE_REV: ${{ needs.discover.outputs.revision }}
+          INTAKE_SHA: ${{ needs.discover.outputs.sha }}
+          PASS_ID: ${{ needs.discover.outputs.pass_id }}
+        run: |
+          [[ "$INTAKE_REV" =~ ^[0-9a-f]{40}$ && "$INTAKE_SHA" =~ ^[0-9a-f]{64}$ && "$PASS_ID" =~ ^reviewed-[0-9a-f]{24}$ ]]
+          gh workflow run ethiel-grounded-native-cpu-private-pack.yml --ref "$GITHUB_REF_NAME" \
+            -f input_kind=reviewed -f intake_revision="$INTAKE_REV" -f intake_sha256="$INTAKE_SHA" -f pass_id="$PASS_ID"
