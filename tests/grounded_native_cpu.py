@@ -137,6 +137,7 @@ def test_runtime(recipe,tmp,transport,tok,entries,binary):
     rejects(lambda:check_metadata({**meta,'expired':True},handoff),'unavailable or expired')
     rejects(lambda:check_metadata({**meta,'workflow_run':{'id':10}},handoff),'unavailable or expired')
     rejects(lambda:decrypt(sealed,opened,key,{**handoff,'checkpoint_sha256':'0'*64}),'digest mismatch')
+    rejects(lambda:decrypt(sealed,opened,key,{**handoff,'state_sha256':'0'*64}),'digest mismatch')
     assert not any(opened.iterdir())
     decrypt(sealed,opened,key,handoff)
     assert file_fact(opened/CKPT)==file_fact(a.out/CKPT) and file_fact(opened/STATE)==file_fact(a.out/STATE)

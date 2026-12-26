@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
 from campaign import HEX, digest, require
@@ -53,17 +54,18 @@ def encrypt(src, dest, recipient):
 def decrypt(src, dest, key, receipt, *, state=True):
     require({x.name for x in src.iterdir()}==NAMES and all((src/x).is_file() for x in NAMES),'incomplete checkpoint handoff')
     d=descriptor(receipt)
-    for name, sealed, field in ((CKPT,'checkpoint.age','checkpoint_sha256'),(STATE,'state.age','state_sha256')):
-        if name==STATE and not state:
-            continue
-        out=dest/name
-        require(not out.exists(),'refusing to overwrite decoded handoff')
-        try:
+    files=[(CKPT,'checkpoint.age','checkpoint_sha256')]
+    if state:
+        files.append((STATE,'state.age','state_sha256'))
+    require(all(not (dest/name).exists() for name,_,_ in files),'refusing to overwrite decoded handoff')
+    with TemporaryDirectory(dir=dest) as scratch:
+        tmp=Path(scratch)
+        for name,sealed,field in files:
+            out=tmp/name
             subprocess.run(['age','--decrypt','--identity',key,'--output',out,src/sealed],check=True)
             require(digest(out)==d[field],'checkpoint handoff digest mismatch')
-        except BaseException:
-            out.unlink(missing_ok=True)
-            raise
+        for name,_,_ in files:
+            (tmp/name).replace(dest/name)
 
 
 def verify_checkpoint(checkpoint, expected):

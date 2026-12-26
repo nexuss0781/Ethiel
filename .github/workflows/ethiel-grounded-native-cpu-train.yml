@@ -206,7 +206,6 @@ jobs:
       CANDIDATE: ${{ needs.assemble.outputs.artifact_id }}
       CHECKPOINT_SHA: ${{ needs.assemble.outputs.checkpoint_sha }}
       STATE_SHA: ${{ needs.assemble.outputs.state_sha }}
-      HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -222,6 +221,7 @@ jobs:
           path: candidate-handoff
       - name: Retrieve the identity only for verified candidate readback
         env:
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py candidate-key --pass-id "$PASS_ID" \
@@ -235,6 +235,7 @@ jobs:
       - id: publish
         name: Advance the private state only after verifying the successor
         env:
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
