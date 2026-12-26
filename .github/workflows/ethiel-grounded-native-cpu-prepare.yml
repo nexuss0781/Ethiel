@@ -1,0 +1,29 @@
+name: Ethiel Grounded 3B — native CPU corpus preparation checks
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-native-cpu-prepare.yml'
+      - 'configs/ethiel-grounded-135m-native-cpu.json'
+      - 'scripts/fresh/native_cpu.py'
+      - 'tests/grounded_native_cpu.py'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make -j2
+      - name: Validate exact source quotas, native bytes and disjoint owner windows on a synthetic data fixture
+        run: python3 -B tests/grounded_native_cpu.py
+      - name: Produce the public metadata-only 3B round plan
+        run: python3 -B scripts/fresh/native_cpu.py plan --out audited/cpu-3b-plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-native-cpu-3b-preparation-plan
+          path: audited/cpu-3b-plan.json
+          if-no-files-found: error

@@ -1,0 +1,120 @@
+name: Ethiel Grounded 3B — pack approved private corpus on GitHub CPUs
+on:
+  workflow_dispatch:
+    inputs:
+      intake_revision:
+        description: Immutable private Hub intake commit, 40 lowercase hex characters
+        required: true
+        type: string
+      intake_sha256:
+        description: Approved byte digest of grounded-native-cpu-3b/intake/intake.json
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ethiel-grounded-native-private-packing
+  cancel-in-progress: false
+env:
+  INTAKE_REVISION: ${{ inputs.intake_revision }}
+  INTAKE_SHA256: ${{ inputs.intake_sha256 }}
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$INTAKE_REVISION" =~ ^[0-9a-f]{40}$ && "$INTAKE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          matrix=$(python3 -B scripts/fresh/native_cpu.py plan | jq -ce '{source:.prepare_matrix}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+  pack:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the existing native data tool and private reader
+        run: |
+          make -j2
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Retrieve only this approved source from private custody
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py fetch-source \
+            --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" --source "$SOURCE" \
+            --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
+      - name: Pack the approved data without the custody secret or any optimizer
+        run: python3 -B scripts/fresh/native_cpu.py pack-source --root "$RUNNER_TEMP/corpus" --source "$SOURCE"
+      - name: Archive packed rows in confirmed private custody
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py publish-source \
+            --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" --source "$SOURCE" \
+            --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpu-pack-${{ matrix.source }}
+          path: receipts/${{ matrix.source }}.json
+          if-no-files-found: error
+          overwrite: true
+  lock:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cpu-pack-*
+          path: receipts
+      - name: Build native readback and private reader
+        run: |
+          make -j2
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Read back all six packed sources from their immutable revisions
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py fetch-lock \
+            --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
+            --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
+      - name: Seal the exact corpus lock and check native prose validation coverage
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py seal-lock \
+            --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
+            --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
+      - name: Publish the corpus lock only to private custody
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py publish-lock \
+            --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
+            --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
+          cat receipts/corpus-lock-receipt.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grounded-cpu-3b-private-lock-receipt
+          path: receipts/corpus-lock-receipt.json
+          if-no-files-found: error
+          overwrite: true

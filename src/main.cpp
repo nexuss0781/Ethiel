@@ -15,6 +15,7 @@ Usage: ethiel COMMAND [--key value ...]
   tokenizer --input text.txt --out tokenizer.ethtok [--vocab 512 --max-bytes 1048576 --min-count 2]
   prepare --phase pretrain|sft --tokenizer FILE --input FILE|- --out FILE [--context 100000]
   pack-targets --tokenizer FILE --input FILE --out FILE --targets-per-row N
+  import-packed --tokenizer FILE --input FILE --out FILE --targets-per-row N [--context 256]
   pretrain-lengths --tokenizer FILE  (one next-token target count per stdin line)
   filter-sft --tokenizer FILE [--context N] [--target-counts 0|1]  (stdin to stdout; skips overlength conversations)
   pretrain --tokenizer FILE --data FILE --config FILE --out FILE [--from WEIGHTS] [training controls]
@@ -300,7 +301,7 @@ int main(int argc,char** argv) {
     try {
         if(argc<2 || std::string(argv[1])=="--help") { usage(); return 0; }
         std::string cmd=argv[1];
-        check(cmd=="tokenizer" || cmd=="prepare" || cmd=="filter-sft" || cmd=="pretrain-lengths" || cmd=="pack-targets" || cmd=="pretrain" || cmd=="finetune" || cmd=="resume" ||
+        check(cmd=="tokenizer" || cmd=="prepare" || cmd=="filter-sft" || cmd=="pretrain-lengths" || cmd=="pack-targets" || cmd=="import-packed" || cmd=="pretrain" || cmd=="finetune" || cmd=="resume" ||
               cmd=="init" || cmd=="assemble" || cmd=="partition-info" || cmd=="shard-data" || cmd=="verify-shards" || cmd=="dataset-info" || cmd=="record-window" || cmd=="base-bench" || cmd=="eval" || cmd=="export" || cmd=="inspect" || cmd=="generate" || cmd=="chat","unknown command: "+cmd);
         auto f=cli(argc,argv); U threads=number(take(f,"threads","0"));
 #ifdef _OPENMP
@@ -315,7 +316,12 @@ int main(int argc,char** argv) {
             std::cout<<"tokenizer: "<<out<<" vocab="<<tok.vocab()<<'\n'; return 0;
         }
         const auto tok_path=required(f,"tokenizer"); auto tok=Tokenizer::load(tok_path);
-        if(cmd=="pack-targets") {
+        if(cmd=="import-packed") {
+            auto source=required(f,"input"),out=required(f,"out");
+            U width=number(required(f,"targets_per_row")), context=number(take(f,"context","256"));
+            unused(f); distinct(out,source); distinct(out,tok_path);
+            import_packed(source,out,tok,width,context);
+        } else if(cmd=="pack-targets") {
             auto source=required(f,"input"),out=required(f,"out");
             U width=number(required(f,"targets_per_row")); unused(f);
             check(width>0 && width<=2048,"invalid packed target width");

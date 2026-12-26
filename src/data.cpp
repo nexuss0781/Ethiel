@@ -209,6 +209,26 @@ struct DatasetWriter {
     void finish() const { check(count>0,"no dataset records"); put(out,0); put(out,count,8); put(out,hash,8); }
 };
 }
+void import_packed(const std::string& source,const std::string& out,const Tokenizer& tok,U width,U context) {
+    check(context>=2 && context<=2048 && width>0 && width<=context,"invalid packed dataset width");
+    auto in=input(source);
+    atomic_output(out,[&](auto& o){
+        DatasetWriter writer(o,tok,Phase::pretrain,context);
+        std::vector<unsigned char> raw(2*(size_t(width)+1));
+        Sample sample{Tokens(width+1),std::vector<uint8_t>(width+1,1)};
+        sample.mask[0]=0;
+        while(in.read(reinterpret_cast<char*>(raw.data()),raw.size())) {
+            for(size_t i=0;i<sample.tokens.size();++i) {
+                U id=U(raw[2*i])|(U(raw[2*i+1])<<8);
+                check(id>pad && id<tok.vocab(),"invalid packed token id");
+                sample.tokens[i]=id;
+            }
+            writer.add(sample);
+        }
+        check(in.eof() && !in.bad() && in.gcount()==0,"truncated packed record");
+        writer.finish();
+    });
+}
 void prepare(const std::string& source,const std::string& out,const Tokenizer& tok,Phase p,U context) {
     check(context>=2 && context<=100000,"invalid dataset context (2..100000)");
     std::ifstream file;

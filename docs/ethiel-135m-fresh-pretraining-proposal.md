@@ -1,5 +1,7 @@
 # Ethiel Grounded English: an independent 135M pretraining corpus
 
+> Corpus-design rationale. The 1T accelerator sizing below is superseded by the [3B GitHub-only CPU recipe](../configs/ethiel-grounded-135m-native-cpu.json), which retains the six source shares and requires unique targets throughout.
+
 **Proposal only.** The primary opponent is the original **`HuggingFaceTB/SmolLM-135M` Base**, revision `1d461723eec654e65efdc40cf49301c89c0c92f4`, not SmolLM2 and not Instruct. The target is used only as an evaluation comparator. No target weights, tokenizer, teacher generations, published corpus mixture, or quality classifier; no FineWeb-Edu, Cosmopedia, Python-Edu, DCLM-Edu, Stack-Edu or FineMath. Do not reuse the old Ethiel dataset, tokenizer, weights, shards or optimizer state. Keep the [old result](ethiel-135m-10m-base-scorecard.md) as historical evidence, not an input.
 
 Initialize **all 134,515,008 parameters** from scratch and train one full dense Ethiel run. No proxy model, separate short pretraining run, smaller checkpoint candidate, or SFT. Operational restart snapshots are not benchmark candidates. No downloads, training or corpus lock were performed for this proposal.

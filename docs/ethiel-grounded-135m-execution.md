@@ -1,5 +1,7 @@
 # Ethiel Grounded 135M: corpus preparation and one-submission training
 
+> Superseded for production by the [3B native CPU recipe](../configs/ethiel-grounded-135m-native-cpu.json). The current GitHub-only entry points are `scripts/fresh/native_cpu.py plan` and `.github/workflows/ethiel-grounded-native-cpu-private-pack.yml`. The intake schema below still applies when bound to the CPU recipe SHA. The approved private `grounded-native-cpu-3b/intake/intake.json` revision and SHA-256 are mandatory; source packing creates a private lock receipt, not a training launch. Use `native_cpu.py materialize --root <locked-corpus> --out <round-data> --lock-sha256 <sha> --first <round> --last <round>` to produce native owner windows. The Slurm commands below are historical and are not part of the current campaign.
+
 **Infrastructure staged; production data and site approval are still required.** This is a separate from-scratch campaign against the original SmolLM-135M Base. It does not access the old checkpoint, old training data, the comparator's weights, or the sealed conversation suite. The [corpus design and targets](ethiel-135m-fresh-pretraining-proposal.md) govern the intake. No real training or corpus lock has been created by the readiness checks.
 
 ## Exact plan

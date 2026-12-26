@@ -2,7 +2,7 @@
 
 ## Native Ethiel 135M: fresh pretraining proposal
 
-The 10M checkpoint finished evaluation and [missed the base promotion gate](ethiel-135m-10m-base-scorecard.md). Do not continue it as the route to a competitive base. The [fresh 135M pretraining proposal](ethiel-135m-fresh-pretraining-proposal.md) defines the independent Ethiel Grounded English corpus, a fresh full-size run, and a predeclared win against the original SmolLM-135M Base. The [one-submission execution runbook](ethiel-grounded-135m-execution.md) defines the preparation jobs and training matrix. No production corpus has been locked and no new training has started.
+The 10M checkpoint finished evaluation and [missed the base promotion gate](ethiel-135m-10m-base-scorecard.md). Do not continue it as the route to a competitive base. The [fresh 135M pretraining proposal](ethiel-135m-fresh-pretraining-proposal.md) defines the independent Ethiel Grounded English corpus, a fresh full-size run, and a predeclared win against the original SmolLM-135M Base. The active preparation path is [native CPU-only on GitHub Actions](../configs/ethiel-grounded-135m-native-cpu.json): 3B targets, 20 owners, no replay. The earlier 1T accelerator implementation is superseded for this campaign. No approved production intake or corpus lock exists and no new training has started.
 
 ## Archived native Ethiel 135M pilot roadmap
 

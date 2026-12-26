@@ -122,7 +122,7 @@ def plan(cfg):
             'rank_matrix': [{'rank': i, 'rows_per_update':t['rows_per_step']//t['ranks']} for i in range(t['ranks'])]}
 
 
-def intake(root, cfg, recipe_sha, receipts=True):
+def intake(root, cfg, recipe_sha, receipts=True, raw_sources=None):
     data = read(root/'intake.json')
     require(data['schema'] == 'ethiel.grounded-intake.v1' and data['recipe_sha256'] == recipe_sha and
             data['status'] == 'approved', 'missing approved intake for the exact recipe')
@@ -136,17 +136,18 @@ def intake(root, cfg, recipe_sha, receipts=True):
             'missing validation counts')
     require(set(data['sources']) == {s['id'] for s in cfg['sources']}, 'missing approved source bucket')
     all_paths, all_hashes = set(), set()
-    for entries in data['sources'].values():
+    for source, entries in data['sources'].items():
         require(isinstance(entries, list) and entries, 'empty approved bucket')
         for entry in entries:
             require(entry['path'] not in all_paths and entry['sha256'] not in all_hashes, 'duplicate approved input shard')
             all_paths.add(entry['path']); all_hashes.add(entry['sha256'])
-            artifact(root, entry, False)
+            if raw_sources is None or source in raw_sources:
+                artifact(root, entry, False)
     return data, fp
 
 
 def pack_bucket(root, cfg, recipe_sha, source, binary):
-    data, fp = intake(root, cfg, recipe_sha)
+    data, fp = intake(root, cfg, recipe_sha, raw_sources={source})
     require(source in data['sources'], 'unknown approved source bucket')
     width = cfg['training']['targets_per_row']
     manifest_sha = digest(root/'intake.json')
@@ -176,8 +177,8 @@ def pack_bucket(root, cfg, recipe_sha, source, binary):
                               'tokenizer_fingerprint':fp, 'shards':rows})
 
 
-def lock_corpus(root, cfg, recipe_sha):
-    data, fp = intake(root, cfg, recipe_sha)
+def lock_corpus(root, cfg, recipe_sha, raw_sources=None):
+    data, fp = intake(root, cfg, recipe_sha, raw_sources=raw_sources)
     width = cfg['training']['targets_per_row']
     manifest_sha = digest(root/'intake.json')
     sources, paths, hashes = {}, set(), set()
