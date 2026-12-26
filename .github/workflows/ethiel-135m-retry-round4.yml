@@ -1,0 +1,33 @@
+name: Resume the existing Ethiel 135M campaign at the failed worker
+on:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-retry-round4.yml']
+permissions:
+  actions: write
+concurrency:
+  group: ethiel-retry-51844825596-attempt-1
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Re-run only failed jobs of the pinned campaign, once
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          run_id=51844825596
+          root="repos/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          gh api "$root" | jq -e '
+            .status == "completed" and .conclusion == "failure" and .run_attempt == 1 and
+            .head_branch == "arena/ed62402a-ethiel" and
+            .path == ".github/workflows/ethiel-135m-complete-pilot.yml" and
+            .head_sha == "3dd686ead5df2997bf5336a7b550474828f7cc79"' >/dev/null
+          gh api "$root/jobs?per_page=100" | jq -e '
+            [.jobs[] | select(.conclusion == "failure") | .id] == [160301247037] and
+            ([.jobs[] | select((.name | contains("Round 4 CPU owner")) and .conclusion == "success")] | length) == 19' >/dev/null
+          gh api --method POST "$root/rerun-failed-jobs" --silent
+          echo '::notice::GitHub accepted a retry of the failed jobs in campaign 51844825596.'
