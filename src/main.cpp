@@ -24,6 +24,7 @@ Usage: ethiel COMMAND [--key value ...]
   inspect --tokenizer FILE --checkpoint FILE
   dataset-info --tokenizer FILE --data FILE
   record-window --tokenizer FILE --data FILE --seed N --offset N --records N
+  base-bench --tokenizer FILE --checkpoint FILE  (raw CPU evaluation protocol on stdin)
   shard-data --tokenizer FILE --data FILE --out DIRECTORY [--count 20]
   verify-shards --tokenizer FILE --data FILE --dir DIRECTORY [--count 20] [--max-target-gap N]
   init --tokenizer FILE --config FILE --out FILE
@@ -189,6 +190,64 @@ std::string reply(Model& model,const Tokenizer& tok,Cache& cache,const Tokens& p
     std::cerr << "generation stopped at " << (made.size()==opt.max_new?"max_new":"context limit") << '\n';
     return tok.decode(made);
 }
+static std::string unhex(std::string_view input) {
+    check(input.size()%2==0 && input.size()<=32*1024,"invalid benchmark field length");
+    auto digit=[](char x)->U {
+        if(x>='0' && x<='9') return x-'0';
+        if(x>='a' && x<='f') return x-'a'+10;
+        throw std::runtime_error("invalid benchmark hex");
+    };
+    std::string out(input.size()/2,'\0');
+    for(size_t i=0;i<out.size();++i) out[i]=char(digit(input[2*i])*16+digit(input[2*i+1]));
+    return out;
+}
+static std::string hextext(const std::string& text) {
+    constexpr std::string_view digits="0123456789abcdef";
+    std::string out; out.reserve(text.size()*2);
+    for(unsigned char c:text) { out+=digits[c>>4]; out+=digits[c&15]; }
+    return out;
+}
+static void base_bench(Fields& f,const Tokenizer& tok) {
+    auto ckpt=required(f,"checkpoint"); unused(f);
+    auto loaded=load_weights(ckpt,tok); auto& model=*loaded.model;
+    check(loaded.state.phase==Phase::pretrain && model.c.context>=2048,"base benchmark needs a 2048-context pretraining checkpoint");
+    constexpr U context=2048;
+    std::cout<<"ready ethiel-raw-v1\n"<<std::flush;
+    for(std::string line;std::getline(std::cin,line);) {
+        check(line.size()<=72*1024,"benchmark request too large");
+        std::vector<std::string> a; size_t pos=0;
+        while(true) { auto end=line.find('\t',pos); a.push_back(line.substr(pos,end==line.npos?end:end-pos)); if(end==line.npos) break; pos=end+1; }
+        if(a[0]=="S") {
+            check(a.size()==3,"invalid score request");
+            auto context_text=unhex(a[1]), full_text=unhex(a[2]);
+            check(full_text.starts_with(context_text),"continuation does not follow its prefix");
+            auto prefix=tok.encode(context_text), seq=tok.encode(full_text);
+            size_t cut=0; while(cut<prefix.size() && cut<seq.size() && prefix[cut]==seq[cut]) ++cut;
+            check(cut>0 && cut<seq.size() && seq.size()<=context,"invalid scoring boundary or context overflow");
+            Sample sample{std::move(seq),{}}; sample.mask.resize(sample.tokens.size());
+            std::fill(sample.mask.begin()+cut,sample.mask.end(),1);
+            std::cout<<"score "<<std::setprecision(17)<<-model.loss(sample,false)<<'\n'<<std::flush;
+        } else if(a[0]=="G") {
+            check(a.size()>=3 && a.size()<=10,"invalid generation request");
+            U cap=number(a[1]); auto seq=tok.encode(unhex(a[2]));
+            check(cap>0 && cap<=256 && !seq.empty() && seq.size()<context,"invalid generation cap or context overflow");
+            cap=std::min<U>(cap,context-seq.size());
+            std::vector<std::string> stops;
+            for(size_t i=3;i<a.size();++i) { auto marker=unhex(a[i]); check(!marker.empty(),"empty stop marker"); stops.push_back(std::move(marker)); }
+            Cache cache(model.c.layers); F logits=model.infer(seq,cache); Tokens made; std::string text;
+            for(U step=0;step<cap;++step) {
+                U id=std::max_element(logits.begin(),logits.end())-logits.begin();
+                if(id==eos) break;
+                made.push_back(id); text=tok.decode(made);
+                auto end=text.size(); for(const auto& marker:stops) end=std::min(end,text.find(marker));
+                if(end<text.size()) { text.resize(end); break; }
+                if(step+1<cap) logits=model.infer({id},cache);
+            }
+            std::cout<<"text "<<hextext(text)<<'\n'<<std::flush;
+        } else check(false,"unknown benchmark request");
+    }
+    check(!std::cin.bad(),"benchmark input error");
+}
 std::string display(std::string s) {
     // Do not emit ASCII terminal escape/control bytes from interactive model output.
     for(char& c:s) if((static_cast<unsigned char>(c)<32 && c!='\n' && c!='\t') || c==127) c='?';
@@ -230,7 +289,7 @@ int main(int argc,char** argv) {
         if(argc<2 || std::string(argv[1])=="--help") { usage(); return 0; }
         std::string cmd=argv[1];
         check(cmd=="tokenizer" || cmd=="prepare" || cmd=="filter-sft" || cmd=="pretrain-lengths" || cmd=="pretrain" || cmd=="finetune" || cmd=="resume" ||
-              cmd=="init" || cmd=="assemble" || cmd=="partition-info" || cmd=="shard-data" || cmd=="verify-shards" || cmd=="dataset-info" || cmd=="record-window" || cmd=="eval" || cmd=="export" || cmd=="inspect" || cmd=="generate" || cmd=="chat","unknown command: "+cmd);
+              cmd=="init" || cmd=="assemble" || cmd=="partition-info" || cmd=="shard-data" || cmd=="verify-shards" || cmd=="dataset-info" || cmd=="record-window" || cmd=="base-bench" || cmd=="eval" || cmd=="export" || cmd=="inspect" || cmd=="generate" || cmd=="chat","unknown command: "+cmd);
         auto f=cli(argc,argv); U threads=number(take(f,"threads","0"));
 #ifdef _OPENMP
         if(threads) { check(threads<=1024,"too many CPU threads"); omp_set_dynamic(0); omp_set_num_threads(threads); }
@@ -311,6 +370,7 @@ int main(int argc,char** argv) {
             std::cout<<"phase="<<name(data.phase)<<" records="<<data.size()<<" targets="<<data.supervised<<" context="<<data.context<<" identity="<<data.identity<<'\n';
         } else if(cmd=="pretrain" || cmd=="finetune" || cmd=="resume") train(cmd,f,tok,tok_path);
         else if(cmd=="generate" || cmd=="chat") inference(cmd,f,tok);
+        else if(cmd=="base-bench") base_bench(f,tok);
         else {
             auto path=required(f,"checkpoint");
             if(cmd=="eval") {

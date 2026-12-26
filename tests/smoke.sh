@@ -29,6 +29,13 @@ fi
 p=("${t[@]}" --data "$d/pretrain.ethdata")
 v=(--val "$d/pretrain-val.ethdata" --eval-every 0 --log-every 0)
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --out "$d/pre.ethckpt"
+# Native public benchmark transport uses raw (no auto-BOS) input and stable machine responses.
+printf 'S\t616263\t61626320646566\nG\t2\t616263\n' |
+    "$b" base-bench "${t[@]}" --checkpoint "$d/pre.ethckpt" > "$d/native-bench"
+awk 'NR==1 && $0!="ready ethiel-raw-v1" {exit 1}
+     NR==2 && ($1!="score" || !($2<0)) {exit 1}
+     NR==3 && $1!="text" {exit 1}
+     END {if(NR!=3)exit 1}' "$d/native-bench"
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --until 11 --out "$d/partial.ethckpt"
 "$b" resume "${p[@]}" "${v[@]}" --from "$d/partial.ethckpt" --out "$d/resume.ethckpt"
 cmp "$d/pre.ethckpt" "$d/resume.ethckpt"

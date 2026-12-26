@@ -135,7 +135,7 @@ def rows_for(task, conf, spec, split):
     return load_dataset(spec['repo'], conf, revision=spec['revision'], split=split, trust_remote_code=True)
 
 
-def public_cell(model, task, spec, limit, single_config=None):
+def public_cell(model, task, spec, limit, single_config=None, row_window=None):
     from smollm2.tasks import TASKS_TABLE
     from lighteval.tasks.extended.ifeval.main import ifeval_metric, ifeval_prompt
     from lighteval.metrics.normalizations import gsm8k_normalizer, harness_triviaqa_normalizer
@@ -158,7 +158,10 @@ def public_cell(model, task, spec, limit, single_config=None):
         n = min(len(dataset), limit) if limit else len(dataset)
         if not n:
             raise ValueError('empty dataset')
-        for group in batches(range(n), 12 if task in GEN else 8):
+        start, end = row_window(conf, n) if row_window else (0, n)
+        if not 0 <= start < end <= n:
+            raise ValueError('invalid evaluation row window')
+        for group in batches(range(start, end), 12 if task in GEN else 8):
             docs = [prompt(dict(dataset[i])) for i in group]
             queries = []
             for i, d in zip(group, docs):
@@ -191,6 +194,7 @@ def public_cell(model, task, spec, limit, single_config=None):
                     results.append(int(gsm8k_normalizer(answer) == gold))
                 else:
                     results.append(int(answer.strip() == d.choices[0].strip()))
+        n = len(results)
         if task == 'ifeval':
             metrics = {k:100*mean(v for r in results for v in (r[k] if isinstance(r[k],list) else [r[k]]))
                        for k in results[0]}
