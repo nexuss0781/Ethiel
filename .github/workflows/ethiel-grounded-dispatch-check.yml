@@ -1,0 +1,19 @@
+name: Ethiel Grounded — verify Actions dispatch access
+on:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-dispatch-check.yml'
+permissions: {}
+jobs:
+  probe-dispatch:
+    if: github.repository == 'nexuss0781/Ethiel' && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch only the read-only intake probe (no inputs or training)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run ethiel-grounded-native-cpu-stage.yml --ref "$GITHUB_REF_NAME"
