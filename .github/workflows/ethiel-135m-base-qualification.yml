@@ -1,0 +1,143 @@
+name: Qualify the completed native Ethiel 135M base
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-base-qualification.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ethiel-135m-10m-base-qualification
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: echo "matrix=$(python3 -B scripts/eval/native_pilot.py matrix)" >> "$GITHUB_OUTPUT"
+  public:
+    name: Base ${{ matrix.task }} shard ${{ matrix.index }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ matrix.task }}
+      INDEX: ${{ matrix.index }}
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build native CPU engine and offline runtime
+        uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-native-eval-container.sh build
+      - name: Read the immutable private checkpoint and verify both hashes in custody
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: '"$RUNNER_TEMP/campaign/bin/python" -B scripts/eval/native_pilot.py fetch --inputs private-input'
+      - name: Install the frozen public benchmark harness and source recipe
+        run: |
+          set -euo pipefail
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          python -c 'import nltk; assert all(nltk.download(x, quiet=True, raise_on_error=True) for x in ("punkt", "punkt_tab"))'
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Score the exact public row window with isolated native inference
+        run: |
+          python3 -B scripts/eval/native_pilot.py cell --task "$TASK" --index "$INDEX" --inputs private-input \
+            --recipe "$RUNNER_TEMP/smollm" --out audited/part.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-${{ matrix.task }}-${{ matrix.index }}
+          path: audited/part.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+  prose:
+    name: Full frozen held-out prose, Round 1 and 10M
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-native-eval-container.sh build
+      - name: Verify both native checkpoints and the full locked validation corpus in custody
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: '"$RUNNER_TEMP/campaign/bin/python" -B scripts/eval/native_pilot.py fetch --with-prose --inputs private-input'
+      - name: Measure full validation NLL with the same tokenizer and row order, no credential
+        run: python3 -B scripts/eval/native_pilot.py prose --inputs private-input --out audited/part.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-prose
+          path: audited/part.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+  scorecard:
+    name: Verify all nine cells and record the base qualification outcome
+    needs: [public, prose]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pilot-*
+          path: parts
+      - name: Verify complete coverage and compute the frozen qualification gate
+        run: |
+          set -euo pipefail
+          python3 -B scripts/eval/native_pilot.py join --parts parts --out qualified
+          cat qualified/scorecard.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-135m-10m-base-scorecard
+          path: qualified/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - name: Record the evidence without starting another training stage
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          cp qualified/scorecard.md docs/ethiel-135m-10m-base-scorecard.md
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('docs/conversational-training-todos.md')
+          s=p.read_text()
+          old='- [ ] **Qualify the 10M checkpoint.** Verify the private weights/tokenizer, measure full fixed held-out prose NLL with the same tokenizer, and report all **nine frozen base benchmarks** against the same-protocol reference. Use the completed matrix run to estimate CPU time, storage, and restart cost.'
+          new='- [x] **Qualify the 10M checkpoint.** The [native base scorecard](ethiel-135m-10m-base-scorecard.md) records verified private weights, the full fixed held-out prose NLL, all nine frozen benchmarks, and the resulting promotion-gate decision. Review the measured CPU cost before scheduling a larger checkpoint.'
+          if old not in s and new not in s: raise SystemExit('TODO entry changed')
+          p.write_text(s.replace(old,new))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/ethiel-135m-10m-base-scorecard.md docs/conversational-training-todos.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'Record the native 10M base qualification scorecard'
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi

@@ -1,0 +1,100 @@
+name: Score one missing native base row window
+on:
+  workflow_call:
+    inputs:
+      task:
+        required: true
+        type: string
+      index:
+        required: true
+        type: number
+      sub:
+        required: true
+        type: number
+      count:
+        required: true
+        type: number
+    secrets:
+      HF_TOKEN:
+        required: true
+permissions:
+  contents: read
+jobs:
+  score:
+    name: Repair ${{ inputs.task }} ${{ inputs.index }} part ${{ inputs.sub }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    env:
+      TASK: ${{ inputs.task }}
+      INDEX: ${{ inputs.index }}
+      SUB: ${{ inputs.sub }}
+      COUNT: ${{ inputs.count }}
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-native-eval-container.sh build
+      - name: Install pinned public benchmark tooling before accessing private files
+        run: |
+          set -euo pipefail
+          pip install --retries 6 --timeout 60 --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+          pip install --retries 6 --timeout 60 -r scripts/eval/requirements.txt
+          pip check
+          python -c 'import nltk; assert all(nltk.download(x, quiet=True, raise_on_error=True) for x in ("punkt", "punkt_tab"))'
+          git init "$RUNNER_TEMP/smollm"
+          git -C "$RUNNER_TEMP/smollm" fetch --depth=1 https://github.com/huggingface/smollm.git 438be18dae658a638f3a6976fdf5190bb6d68619
+          git -C "$RUNNER_TEMP/smollm" checkout --detach FETCH_HEAD
+      - name: Verify and retrieve the same immutable private inputs with bounded retries
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          staging=$(mktemp -d "$RUNNER_TEMP/native-inputs.XXXXXXXX")
+          for try in 1 2 3; do
+            if "$RUNNER_TEMP/campaign/bin/python" -B scripts/eval/native_pilot.py fetch --inputs "$staging/try-$try"; then
+              mv "$staging/try-$try" private-input
+              exit 0
+            fi
+            if [[ $try -lt 3 ]]; then sleep "$((10 * try))"; fi
+          done
+          exit 1
+      - name: Score only the missing rows; retain diagnostics on failure
+        run: |
+          set -euo pipefail
+          python -B scripts/eval/native_pilot.py cell --task "$TASK" --index "$INDEX" --sub-index "$SUB" \
+            --sub-count "$COUNT" --retry-datasets --inputs private-input --recipe "$RUNNER_TEMP/smollm" \
+            --out audited/part.json 2>&1 | tee "$RUNNER_TEMP/native-cell.log"
+      - name: Expose sanitized public evaluator failures
+        if: ${{ failure() }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/native-cell.log" ]]; then
+            python - "$RUNNER_TEMP/native-cell.log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          for line in [s for s in Path(sys.argv[1]).read_text(errors='replace').splitlines()
+                       if re.search(r'^(?:error:|[\w.]+(?:Error|Exception):)', s)][-4:]:
+              line = re.sub(r'https?://\S+|\bhf_[A-Za-z0-9]+\b', '<redacted>', line)
+              print('::error::' + line[:600].replace('%', '%25'))
+          PY
+          fi
+      - id: artifact
+        run: |
+          if (( COUNT == 1 )); then
+            echo "name=pilot-$TASK-$INDEX" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=repair-$TASK-$INDEX-$SUB" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: audited/part.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

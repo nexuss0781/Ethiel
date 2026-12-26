@@ -1,0 +1,14 @@
+{
+  "schema": "ethiel.matrix-pass.v1",
+  "sourceRun": 51839669453,
+  "sourceRevision": "5bb740969aef18865356e72bc0ee3774b3766975",
+  "sourceCheckpointSha256": "427c8952c3eea43a8e104baca4481e3e3fb6131d303eacf03eaaf9960a0a6136",
+  "workers": 20,
+  "seed": 42,
+  "batch": 1,
+  "completedRecordsPerOwner": 64,
+  "continuationRecordsPerRound": [512, 512, 512, 512, 241],
+  "learningRate": "0.000075",
+  "warmup": 0,
+  "budget": "One exact pass over the locked 9,999,914-target pilot, including the completed first round. No larger data milestone or SFT."
+}

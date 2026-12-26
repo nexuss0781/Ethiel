@@ -1,0 +1,53 @@
+name: Recover transient setup failures in the existing native base evaluation
+on:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-retry-base-qualification.yml']
+permissions:
+  actions: write
+concurrency:
+  group: ethiel-base-qualification-51946746269-recovery
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Retry only failed jobs once, preserving verified partial scores
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          root="repos/$GITHUB_REPOSITORY/actions/runs/51946746269"
+          for (( poll=0; poll<325; poll++ )); do
+            if ! info=$(gh api "$root"); then
+              sleep 60
+              continue
+            fi
+            jq -e '
+              .head_branch == "arena/ed62402a-ethiel" and
+              .path == ".github/workflows/ethiel-135m-base-qualification.yml" and
+              .head_sha == "11342f469f588d57e443c146c7a8ab834040bd77"' <<< "$info" >/dev/null
+            if [[ $(jq -r '.status' <<< "$info") != completed ]]; then
+              sleep 60
+              continue
+            fi
+            if [[ $(jq -r '.conclusion' <<< "$info") == success ]]; then
+              echo '::notice::The original evaluation already completed successfully.'
+              exit 0
+            fi
+            jq -e '.run_attempt == 1 and .conclusion == "failure"' <<< "$info" >/dev/null
+            gh api "$root/jobs?per_page=100" | jq -e '
+              [.jobs[] | select(.conclusion == "failure")] as $failed |
+              ($failed | length) > 0 and all($failed[];
+                (.name | startswith("Base ")) and
+                ([.steps[] | select(.conclusion == "failure") | .name] | . ==
+                  ["Read the immutable private checkpoint and verify both hashes in custody"] or . ==
+                  ["Install the frozen public benchmark harness and source recipe"]))' >/dev/null
+            gh api --method POST "$root/rerun-failed-jobs" --silent
+            echo '::notice::GitHub accepted the fail-only retry of the original evaluation.'
+            exit 0
+          done
+          echo '::error::The original evaluation has not reached a retryable terminal state.'
+          exit 1

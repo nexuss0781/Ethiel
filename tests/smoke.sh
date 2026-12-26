@@ -20,9 +20,28 @@ count=$("$b" filter-sft "${t[@]}" --context 64 --target-counts 1 < examples/sft.
 "$b" dataset-info "${t[@]}" --data "$d/sft.ethdata" | grep -E " targets=$count "
 printf '%s\t%s\n' 'user:List two items.' 'assistant:1. Salt\n2. Pepper' |
     "$b" filter-sft "${t[@]}" --context 2 --target-counts 1 | grep -x 0
+w1=$("$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 0 --records 3)
+w2=$("$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 3 --records 5)
+[[ $((${w1##*=}+${w2##*=})) == $("$b" dataset-info "${t[@]}" --data "$d/pretrain.ethdata" | sed -E 's/.* targets=([0-9]+) .*/\1/') ]]
+if "$b" record-window "${t[@]}" --data "$d/pretrain.ethdata" --seed 42 --offset 8 --records 1; then
+    echo 'record-window accepted data past the end of the pass' >&2; exit 1
+fi
 p=("${t[@]}" --data "$d/pretrain.ethdata")
 v=(--val "$d/pretrain-val.ethdata" --eval-every 0 --log-every 0)
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --out "$d/pre.ethckpt"
+# Native public benchmark transport uses raw (no auto-BOS) input and stable machine responses.
+printf 'S\t616263\t61626320646566\nG\t2\t616263\n' |
+    "$b" base-bench "${t[@]}" --checkpoint "$d/pre.ethckpt" > "$d/native-bench"
+awk 'NR==1 && $0!="ready ethiel-raw-v1" {exit 1}
+     NR==2 && ($1!="score" || !($2<0)) {exit 1}
+     NR==3 && $1!="text" {exit 1}
+     END {if(NR!=3)exit 1}' "$d/native-bench"
+# A merge of the entire prefix into the continuation must not drop the row.
+printf 'ab\nab\nab\n' > "$d/boundary-corpus"
+"$b" tokenizer --input "$d/boundary-corpus" --out "$d/boundary.ethtok" --vocab 264
+"$b" init --tokenizer "$d/boundary.ethtok" --config configs/tiny-pretrain.conf --out "$d/boundary.ethckpt"
+printf 'S\t61\t6162\n' | "$b" base-bench --tokenizer "$d/boundary.ethtok" --checkpoint "$d/boundary.ethckpt" |
+    awk 'NR==2 && $1=="score-split" && $2<0 {ok=1} END {exit !ok}'
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --until 11 --out "$d/partial.ethckpt"
 "$b" resume "${p[@]}" "${v[@]}" --from "$d/partial.ethckpt" --out "$d/resume.ethckpt"
 cmp "$d/pre.ethckpt" "$d/resume.ethckpt"

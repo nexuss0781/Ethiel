@@ -1,0 +1,138 @@
+name: Ethiel 135M CPU pretraining — 20 native tensor owners
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-matrix-pretrain.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ethiel-135m-first-matrix-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  provision:
+    name: Verify private checkpoint custody
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      recipient: ${{ steps.key.outputs.recipient }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install custody tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          python3 -m venv "$RUNNER_TEMP/custody"
+          "$RUNNER_TEMP/custody/bin/pip" install -q huggingface-hub==0.36.0
+      - id: key
+        name: Provision an isolated private model repository and a run-specific key
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077
+          "$RUNNER_TEMP/custody/bin/python" -B scripts/data/ethiel135_custody.py provision --run "$GITHUB_RUN_ID" --identity "$RUNNER_TEMP/round.age.identity"
+  plan:
+    name: Lock 20 assignments and the fresh common base
+    needs: provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ethiel-locked-pretrain
+        with:
+          actions-token: ${{ github.token }}
+      - run: python3 -B scripts/data/ethiel135_matrix.py plan --run "$GITHUB_RUN_ID" --data prepared --work scratch --out metadata
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-round-plan
+          path: metadata/plan.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+  train:
+    name: Native CPU training owner ${{ matrix.owner }}
+    needs: [provision, plan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        owner: ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-round-plan
+          path: metadata
+      - uses: ./.github/actions/ethiel-locked-pretrain
+        with:
+          actions-token: ${{ github.token }}
+      - name: Train one tensor partition on its verified data shard
+        env:
+          OWNER: ${{ matrix.owner }}
+          RECIPIENT: ${{ needs.provision.outputs.recipient }}
+        run: |
+          python3 -B scripts/data/ethiel135_matrix.py train --run "$GITHUB_RUN_ID" --data prepared --work scratch --out sealed \
+            --plan metadata/plan.json --owner "$OWNER" --recipient "$RECIPIENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-${{ matrix.owner }}
+          path: |
+            sealed/partition.age
+            sealed/receipt.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+  custody:
+    name: Assemble, privately retain and verify the unqualified candidate
+    needs: train
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ethiel-round-plan
+          path: metadata
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: owner-*
+          path: owner-results
+      - uses: ./.github/actions/ethiel-locked-pretrain
+        with:
+          actions-token: ${{ github.token }}
+      - name: Retrieve the private run identity for assembly only
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077
+          python3 -m venv "$RUNNER_TEMP/custody"
+          "$RUNNER_TEMP/custody/bin/pip" install -q huggingface-hub==0.36.0
+          "$RUNNER_TEMP/custody/bin/python" -B scripts/data/ethiel135_custody.py identity --run "$GITHUB_RUN_ID" --identity "$RUNNER_TEMP/round.age.identity"
+      - name: Check all 20 decrypted partitions and assemble the native candidate
+        run: |
+          python3 -B scripts/data/ethiel135_matrix.py assemble --run "$GITHUB_RUN_ID" --data prepared --work scratch --out metadata \
+            --plan metadata/plan.json --results owner-results --identity "$RUNNER_TEMP/round.age.identity"
+          rm -f "$RUNNER_TEMP/round.age.identity"
+      - name: Retain only in private custody and verify immutable revision readback
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/custody/bin/python" -B scripts/data/ethiel135_custody.py store --run "$GITHUB_RUN_ID" --identity "$RUNNER_TEMP/round.age.identity" \
+            --checkpoint scratch/candidate.ethckpt --tokenizer prepared/tokenizer.ethtok --audit metadata/assembly-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-matrix-assembly-audit
+          path: metadata/assembly-audit.json
+          if-no-files-found: error
+          retention-days: 30
