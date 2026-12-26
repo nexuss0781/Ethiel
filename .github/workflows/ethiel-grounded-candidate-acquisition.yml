@@ -1,0 +1,40 @@
+name: Ethiel Grounded — acquire pinned source candidates privately
+on:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-candidate-acquisition.yml'
+      - 'configs/ethiel-grounded-candidate-sources.json'
+      - 'scripts/fresh/native_cpu_candidate*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ethiel-grounded-candidate-acquisition
+  cancel-in-progress: false
+jobs:
+  acquire:
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect real upstream prose and license evidence without a custody credential
+        run: python3 -B scripts/fresh/native_cpu_candidates.py --out "$RUNNER_TEMP/candidate"
+      - name: Install private custody reader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Publish and verify only in private candidate quarantine
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_store.py --root "$RUNNER_TEMP/candidate"
+          jq -r '.entries[] | "- \(.bucket): \(.documents) documents, \(.data.bytes) bytes (candidate only)"' \
+            "$RUNNER_TEMP/candidate/candidate.json" >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/candidate-cache"
