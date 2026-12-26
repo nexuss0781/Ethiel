@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/ethiel-grounded-native-cpu-stage.yml'
+      - 'scripts/fresh/native_cpu_run_store.py'
   workflow_dispatch:
     inputs:
       pass_id:

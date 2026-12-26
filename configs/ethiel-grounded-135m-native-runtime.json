@@ -3,7 +3,8 @@
   "batch": 1,
   "warmup_per_round": 0,
   "minimum_runner_hours": 13000,
-  "minimum_private_storage_bytes": 750000000000,
+  "minimum_private_storage_bytes": 50000000000,
+  "minimum_actions_artifact_storage_bytes": 4000000000,
   "minimum_round_queue_slots": 20,
   "owner_job_timeout_minutes": 75,
   "max_rounds_per_dispatch_chain": 16

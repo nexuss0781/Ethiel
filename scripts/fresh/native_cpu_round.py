@@ -30,7 +30,7 @@ def capacity(c, b, d):
             d['repository']=='nexuss0781/Ethiel' and d['runner']=='ubuntu-24.04' and
             d['binding']==b and d['github_usage_confirmed'] is True and isinstance(d['approval_reference'],str) and
             bool(d['approval_reference'].strip()),'capacity approval is missing or does not apply to this pass')
-    for key in ('runner_hours','private_storage_bytes','round_queue_slots'):
+    for key in ('runner_hours','private_storage_bytes','actions_artifact_storage_bytes','round_queue_slots'):
         require(type(d[key]) is int and d[key]>=c.runtime['minimum_'+key],f'insufficient approved {key}')
 
 

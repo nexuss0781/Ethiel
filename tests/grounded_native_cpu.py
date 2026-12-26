@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native 3B plan and data-only preparation: quota balance, no replay, byte readback."""
 from collections import Counter
+from contextlib import contextmanager
 import copy
 from types import SimpleNamespace
 from pathlib import Path
@@ -12,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/fresh'))
 from campaign import AUDITS,digest,dump,fact,lock_corpus,pack_bucket,read,read_lock
 from native_cpu_bundles import build_round, owner_bytes, seal_index
+from native_cpu_handoff import check_metadata, decrypt, encrypt
 from native_cpu_round import CKPT, STATE, TOK, Pass, capacity, file_fact
 from native_cpu import DEFAULT,FIXTURES,compile_plan,corpus_cfg,materialize,native_info,rows_for,verify
 
@@ -59,8 +61,19 @@ def test_materialize(cfg,tmp, runtime=False):
     dump(data/'intake.json',{'schema':'ethiel.grounded-intake.v1','status':'approved','recipe_sha256':recipe_sha,
         'tokenizer':fact(tok,data),'validation':{**fact(v,data),'records':int(info['records']),'targets':int(info['targets'])},
         'audits':audits,'sources':sources})
+    active=set(); downloaded=[]
+    @contextmanager
+    def get_one(entry):
+        assert not active
+        path=tmp/'ephemeral.raw'; active.add(path)
+        path.write_bytes((data/entry['path']).read_bytes()); downloaded.append(entry['path'])
+        try:
+            yield path
+        finally:
+            active.remove(path); path.unlink()
     for s in sources:
-        pack_bucket(data,native,recipe_sha,s,binary)
+        pack_bucket(data,native,recipe_sha,s,binary,input_window=get_one,native_env={'PATH':'/usr/bin:/bin'})
+    assert len(downloaded)==6 and not active and not (tmp/'ephemeral.raw').exists()
     lock=lock_corpus(data,native,recipe_sha); sha=digest(data/'corpus.lock.json')
     assert read_lock(data,native,recipe_sha,sha,True)==lock
     materialize(data,out,p,lock,sha,binary,2,2,[1]) # out-of-order preparation is safe
@@ -107,7 +120,7 @@ def test_runtime(recipe,tmp,transport,tok,entries,binary):
     dump(inputs/'binding.json',b)
     caps={'schema':'ethiel.grounded-native-capacity.v1','status':'approved','repository':'nexuss0781/Ethiel',
           'runner':'ubuntu-24.04','binding':b,'github_usage_confirmed':True,'approval_reference':'software test only',
-          **{key:c.runtime['minimum_'+key] for key in ('runner_hours','private_storage_bytes','round_queue_slots')}}
+          **{key:c.runtime['minimum_'+key] for key in ('runner_hours','private_storage_bytes','actions_artifact_storage_bytes','round_queue_slots')}}
     rejects(lambda:capacity(c,b,{**caps,'round_queue_slots':19}),'insufficient approved')
     rejects(lambda:capacity(c,b,{**caps,'binding':{}}),'does not apply')
     capacity(c,b,caps)
@@ -116,6 +129,17 @@ def test_runtime(recipe,tmp,transport,tok,entries,binary):
     key=tmp/'age.key'; subprocess.run(['age-keygen','-o',key],check=True)
     a.recipient=subprocess.check_output(['age-keygen','-y',key],text=True).strip()
     a.key=key; a.run_id='test'
+    sealed=tmp/'sealed'; opened=tmp/'opened'; opened.mkdir()
+    encrypt(a.out,sealed,a.recipient)
+    handoff={'id':'3','run_id':'9','checkpoint_sha256':digest(a.out/CKPT),'state_sha256':digest(a.out/STATE)}
+    meta={'id':3,'workflow_run':{'id':9},'expired':False,'name':'checkpoint-handoff'}
+    check_metadata(meta,handoff)
+    rejects(lambda:check_metadata({**meta,'expired':True},handoff),'unavailable or expired')
+    rejects(lambda:check_metadata({**meta,'workflow_run':{'id':10}},handoff),'unavailable or expired')
+    rejects(lambda:decrypt(sealed,opened,key,{**handoff,'checkpoint_sha256':'0'*64}),'digest mismatch')
+    assert not any(opened.iterdir())
+    decrypt(sealed,opened,key,handoff)
+    assert file_fact(opened/CKPT)==file_fact(a.out/CKPT) and file_fact(opened/STATE)==file_fact(a.out/STATE)
     parent=a.out
     for rnd,entry in enumerate(entries,1):
         a.round=rnd

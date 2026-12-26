@@ -3,6 +3,7 @@
 import argparse
 from bisect import bisect_right
 from collections import Counter
+from contextlib import nullcontext
 from hashlib import file_digest, sha256
 import json
 import os
@@ -146,8 +147,8 @@ def intake(root, cfg, recipe_sha, receipts=True, raw_sources=None):
     return data, fp
 
 
-def pack_bucket(root, cfg, recipe_sha, source, binary):
-    data, fp = intake(root, cfg, recipe_sha, raw_sources={source})
+def pack_bucket(root, cfg, recipe_sha, source, binary, *, input_window=None, native_env=None):
+    data, fp = intake(root, cfg, recipe_sha, raw_sources=set() if input_window else {source})
     require(source in data['sources'], 'unknown approved source bucket')
     width = cfg['training']['targets_per_row']
     manifest_sha = digest(root/'intake.json')
@@ -155,7 +156,6 @@ def pack_bucket(root, cfg, recipe_sha, source, binary):
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for i, entry in enumerate(data['sources'][source]):
-        f = artifact(root, entry)
         path, receipt = out/f'{i:06}.u16', out/f'{i:06}.json'
         if receipt.exists():
             shard = read(receipt)
@@ -163,8 +163,11 @@ def pack_bucket(root, cfg, recipe_sha, source, binary):
                     'stale packed receipt')
             require(artifact(root, shard) == path.resolve(), 'unexpected packed receipt name')
         else:
-            result = subprocess.check_output([str(binary.resolve()), 'pack-targets', '--input', str(f),
-                '--tokenizer', str(root/data['tokenizer']['path']), '--out', str(path), '--targets-per-row', str(width)], text=True)
+            window = input_window(entry) if input_window else nullcontext(artifact(root, entry))
+            with window as f:
+                result = subprocess.check_output([str(binary.resolve()), 'pack-targets', '--input', str(f),
+                    '--tokenizer', str(root/data['tokenizer']['path']), '--out', str(path), '--targets-per-row', str(width)],
+                    text=True, env=native_env)
             match = re.fullmatch(r'packed rows=(\d+) targets=(\d+) documents=(\d+) discarded_targets=(\d+)\n', result)
             require(match is not None, 'bad packing receipt')
             n, count, docs, dropped = map(int, match.groups())
@@ -204,13 +207,13 @@ def lock_corpus(root, cfg, recipe_sha, raw_sources=None):
     return result
 
 
-def read_lock(root, cfg, recipe_sha, expected_sha, verify=False):
+def read_lock(root, cfg, recipe_sha, expected_sha, verify=False, *, check_validation=True):
     path = root/'corpus.lock.json'
     require(HEX.fullmatch(expected_sha) and digest(path) == expected_sha, 'wrong immutable corpus lock hash')
     lock = read(path)
     require(lock['schema'] == 'ethiel.grounded-lock.v1' and lock['recipe_sha256'] == recipe_sha and
             digest(root/'intake.json') == lock['intake_sha256'] and set(lock['sources']) == {s['id'] for s in cfg['sources']}, 'corpus lock identity drift')
-    for key in ('tokenizer','validation'):
+    for key in (('tokenizer','validation') if check_validation else ('tokenizer',)):
         artifact(root, lock[key], verify)
     width = cfg['training']['targets_per_row']
     for s in cfg['sources']:

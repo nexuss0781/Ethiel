@@ -42,11 +42,12 @@ def owner_bytes(root, plan, rnd, owner, entry):
     return data
 
 
-def seal_index(root, plan, lock_sha, entries):
+def seal_index(root, plan, lock_sha, entries, *, verify_files=True):
     require(len(entries) == len(plan['rounds']), 'incomplete round bundle index')
     for rnd, entry in enumerate(entries, 1):
         check_entry(plan, rnd, entry)
-        artifact(root, entry)
+        if verify_files:
+            artifact(root, entry)
     path = root / 'bundle-index.json'
     dump(path, {'schema': 'ethiel.grounded-native-bundles.v1', 'lock_sha256': lock_sha, 'rounds': entries})
     return path

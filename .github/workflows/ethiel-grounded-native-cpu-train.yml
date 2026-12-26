@@ -32,6 +32,7 @@ on:
         required: true
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'ethiel-grounded-native-3b' || 'ethiel-grounded-native-registration' }}
   cancel-in-progress: false
@@ -43,6 +44,7 @@ env:
   CAPACITY_SHA: ${{ inputs.capacity_sha }}
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
   HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DISABLE_XET: '1'
 jobs:
   registration:
     if: github.event_name == 'push'
@@ -63,6 +65,8 @@ jobs:
       parent: ${{ steps.gate.outputs.parent_revision }}
       matrix: ${{ steps.gate.outputs.matrix }}
       recipient: ${{ steps.gate.outputs.recipient }}
+      artifact_id: ${{ steps.gate.outputs.artifact_id }}
+      artifact_run: ${{ steps.gate.outputs.artifact_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +88,7 @@ jobs:
       - id: gate
         name: Verify capacity and pin the immediately preceding private checkpoint
         env:
+          GH_TOKEN: ${{ github.token }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py gate --round "$ROUND" \
@@ -106,12 +111,22 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/ethiel-matrix-tools
       - run: bash scripts/ci/ethiel-grounded-native-offline.sh build
+      - name: Download only the live encrypted parent, when not round one
+        if: needs.gate.outputs.artifact_id != ''
+        uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.gate.outputs.artifact_id }}
+          run-id: ${{ needs.gate.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: parent-handoff
       - name: Fetch only the pinned parent and this round's verified data bundle
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py inputs --path inputs --pass-id "$PASS_ID" \
-              --round "$ROUND" --owner "$OWNER" --parent-revision "$PARENT"
+              --round "$ROUND" --owner "$OWNER" --parent-revision "$PARENT" --handoff parent-handoff
+          rm -rf parent-handoff "$RUNNER_TEMP/grounded-hub-cache"
       - run: |
           bash scripts/ci/ethiel-grounded-native-offline.sh train --run-id "$GITHUB_RUN_ID" \
               --round "$ROUND" --owner "$OWNER" --recipient "$RECIPIENT"
@@ -123,11 +138,18 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 1
+      - if: always()
+        run: rm -rf -- inputs parent-handoff offline-output "$RUNNER_TEMP/grounded-hub-cache"
   assemble:
     needs: [gate, train]
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    outputs:
+      artifact_id: ${{ steps.stage.outputs.artifact-id }}
+      checkpoint_sha: ${{ steps.encrypt.outputs.checkpoint_sha }}
+      state_sha: ${{ steps.encrypt.outputs.state_sha }}
     env:
+      RECIPIENT: ${{ needs.gate.outputs.recipient }}
       PARENT: ${{ needs.gate.outputs.parent }}
     steps:
       - uses: actions/checkout@v4
@@ -139,37 +161,109 @@ jobs:
         with:
           pattern: owner-*
           path: results
+      - name: Download the live encrypted parent once for assembly
+        if: needs.gate.outputs.artifact_id != ''
+        uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.gate.outputs.artifact_id }}
+          run-id: ${{ needs.gate.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: parent-handoff
       - name: Retrieve the exact parent and decrypting identity for assembly only
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py inputs --path inputs --pass-id "$PASS_ID" \
-              --round "$ROUND" --parent-revision "$PARENT" --key "$RUNNER_TEMP/grounded.identity"
+              --round "$ROUND" --parent-revision "$PARENT" --key "$RUNNER_TEMP/grounded.identity" --handoff parent-handoff
+          rm -rf parent-handoff "$RUNNER_TEMP/grounded-hub-cache"
       - run: |
           bash scripts/ci/ethiel-grounded-native-offline.sh assemble --run-id "$GITHUB_RUN_ID" --round "$ROUND"
+      - id: encrypt
+        run: |
+          python3 -B scripts/fresh/native_cpu_handoff.py encrypt \
+            --src offline-output/assemble --dest candidate-handoff --recipient "$RECIPIENT"
+          printf 'checkpoint_sha=%s\n' "$(sha256sum offline-output/assemble/checkpoint.ethckpt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'state_sha=%s\n' "$(sha256sum offline-output/assemble/state.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: stage
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-handoff
+          path: candidate-handoff/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
       - if: always()
-        run: rm -f "$RUNNER_TEMP/grounded.identity"
-      - name: Advance one round atomically, only with a complete verified successor
+        run: rm -rf -- inputs parent-handoff results offline-output candidate-handoff "$RUNNER_TEMP/grounded.identity" "$RUNNER_TEMP/grounded-hub-cache"
+  commit:
+    needs: [gate, assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      obsolete_artifacts: ${{ steps.publish.outputs.obsolete_artifacts }}
+    env:
+      PARENT: ${{ needs.gate.outputs.parent }}
+      CANDIDATE: ${{ needs.assemble.outputs.artifact_id }}
+      CHECKPOINT_SHA: ${{ needs.assemble.outputs.checkpoint_sha }}
+      STATE_SHA: ${{ needs.assemble.outputs.state_sha }}
+      HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          python3 -m venv "$RUNNER_TEMP/campaign"
+          "$RUNNER_TEMP/campaign/bin/pip" install -q huggingface-hub==0.36.0
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.artifact_id }}
+          path: candidate-handoff
+      - name: Retrieve the identity only for verified candidate readback
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py candidate-key --pass-id "$PASS_ID" \
+            --round "$ROUND" --parent-revision "$PARENT" --key "$RUNNER_TEMP/grounded.identity"
+      - name: Decrypt and verify the exact uploaded checkpoint and receipt
+        run: |
+          python3 -B scripts/fresh/native_cpu_handoff.py decrypt --src candidate-handoff --dest candidate \
+            --key "$RUNNER_TEMP/grounded.identity" --id "$CANDIDATE" --run-id "$GITHUB_RUN_ID" \
+            --checkpoint-sha "$CHECKPOINT_SHA" --state-sha "$STATE_SHA"
+          rm -rf -- candidate-handoff "$RUNNER_TEMP/grounded.identity"
+      - id: publish
+        name: Advance the private state only after verifying the successor
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py publish-round --pass-id "$PASS_ID" \
-              --round "$ROUND" --path offline-output/assemble
+            --round "$ROUND" --path candidate --artifact-id "$CANDIDATE" --checkpoint-sha "$CHECKPOINT_SHA" --state-sha "$STATE_SHA"
+      - if: always()
+        run: rm -rf -- candidate candidate-handoff "$RUNNER_TEMP/grounded.identity" "$RUNNER_TEMP/grounded-hub-cache"
   next:
-    needs: assemble
+    needs: commit
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
       actions: write
     steps:
-      - name: Remove encrypted worker artifacts after checkpoint readback
+      - name: Release superseded checkpoint and owner artifacts after verified commit
         env:
           GH_TOKEN: ${{ github.token }}
+          OBSOLETE: ${{ needs.commit.outputs.obsolete_artifacts }}
         run: |
           set -euo pipefail
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
               --jq '.artifacts[] | select(.name | test("^owner-[0-9]{2}$")) | .id')
-          for id in $ids; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --silent; done
+          for id in $ids ${OBSOLETE//,/ }; do
+            [[ "$id" =~ ^[1-9][0-9]*$ ]]
+            # On a cleanup retry an already-deleted artifact is harmless.
+            response=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" --silent 2>&1) || {
+              [[ "$response" == *"(HTTP 404)"* ]] || { echo 'An artifact could not be released.'; exit 1; }
+            }
+          done
       - name: Continue only within the authorized range after private checkpoint readback
         if: inputs.round < inputs.through_round
         env:

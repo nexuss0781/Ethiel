@@ -31,3 +31,66 @@ jobs:
           name: ethiel-native-cpu-3b-preparation-plan
           path: audited/cpu-3b-plan.json
           if-no-files-found: error
+  rolling-handoff:
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Encrypt only synthetic fixture bytes, never real weights or data
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          mkdir fixture-input
+          printf 'software fixture only\n' > fixture-input/checkpoint.ethckpt
+          printf '{"fixture":true}\n' > fixture-input/state.json
+          age-keygen -o "$RUNNER_TEMP/fixture.identity" 2>/dev/null
+          python3 -B scripts/fresh/native_cpu_handoff.py encrypt --src fixture-input --dest fixture-encrypted \
+            --recipient "$(age-keygen -y "$RUNNER_TEMP/fixture.identity")"
+      - id: artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-handoff
+          path: fixture-encrypted
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.artifact.outputs.artifact-id }}
+          path: fixture-downloaded
+      - name: Verify custody metadata and read back the exact fixture bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
+        run: |
+          python3 -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/fresh')
+          from campaign import digest
+          from native_cpu_handoff import decrypt, verify_live
+          plain=Path('fixture-input')
+          receipt={'id':os.environ['ARTIFACT_ID'],'run_id':os.environ['GITHUB_RUN_ID'],
+                   'checkpoint_sha256':digest(plain/'checkpoint.ethckpt'),'state_sha256':digest(plain/'state.json')}
+          verify_live(receipt)
+          target=Path('fixture-verified'); target.mkdir()
+          decrypt(Path('fixture-downloaded'),target,Path(os.environ['RUNNER_TEMP'])/'fixture.identity',receipt)
+          assert (target/'checkpoint.ethckpt').read_bytes()==(plain/'checkpoint.ethckpt').read_bytes()
+          PY
+      - name: Release the verified test artifact and confirm it is gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          url="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+          gh api --method DELETE "$url" --silent
+          if response=$(gh api "$url" 2>&1); then exit 1; fi
+          [[ "$response" == *"(HTTP 404)"* ]]
+      - if: always()
+        run: rm -rf -- fixture-input fixture-encrypted fixture-downloaded fixture-verified "$RUNNER_TEMP/fixture.identity"

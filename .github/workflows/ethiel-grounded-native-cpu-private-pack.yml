@@ -23,6 +23,7 @@ env:
   INTAKE_SHA256: ${{ inputs.intake_sha256 }}
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
   HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DISABLE_XET: '1'
 jobs:
   registration:
     if: github.event_name == 'push'
@@ -66,18 +67,18 @@ jobs:
           make -j2
           python3 -m venv "$RUNNER_TEMP/transport"
           "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
-      - name: Retrieve only this approved source from private custody
+      - name: Verify, pack, and release one approved raw shard at a time
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
-          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py fetch-source \
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py pack-on-demand \
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" --source "$SOURCE" \
             --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
-      - name: Pack the approved data without the custody secret or any optimizer
-        run: python3 -B scripts/fresh/native_cpu.py pack-source --root "$RUNNER_TEMP/corpus" --source "$SOURCE"
       - name: Archive packed rows in confirmed private custody
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py publish-source \
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" --source "$SOURCE" \
@@ -88,6 +89,8 @@ jobs:
           path: receipts/${{ matrix.source }}.json
           if-no-files-found: error
           overwrite: true
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/grounded-hub-cache"
   lock:
     needs: pack
     runs-on: ubuntu-24.04
@@ -108,6 +111,7 @@ jobs:
       - name: Read back all six packed sources from their immutable revisions
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py fetch-lock \
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
@@ -120,6 +124,7 @@ jobs:
       - name: Publish the corpus lock only to private custody
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py publish-lock \
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
@@ -131,3 +136,5 @@ jobs:
           path: receipts/corpus-lock-receipt.json
           if-no-files-found: error
           overwrite: true
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/grounded-hub-cache"

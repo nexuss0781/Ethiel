@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from campaign import artifact, digest, dump, HEX, read, read_lock, require
 from native_cpu import corpus_cfg
 from native_cpu_bundles import owner_bytes
+from native_cpu_handoff import decrypt, descriptor, ident, verify_checkpoint, verify_live
 from native_cpu_round import CKPT, Pass, STATE, TOK, capacity, file_fact
 from native_cpu_store import PREFIX, retrieve, safe_path
 from ethiel135_campaign_store import CommitOperationAdd, REPO, remote, revision, writer
@@ -27,16 +28,17 @@ def exact(path,sha):
     return read(path)
 
 
-def preparation(root, a, campaign, token):
+def preparation(root, a, campaign, token, *, validation=False):
     prefix=f'{PREFIX}/preparation/gh-{a.pack_run}'
     root.mkdir()
     for name in ('corpus.lock.json','intake.json','bundle-index.json'):
         shutil.copyfile(remote(f'{prefix}/{name}',a.pack_revision,token),root/name)
     lock=exact(root/'corpus.lock.json',a.lock_sha)
     index=exact(root/'bundle-index.json',a.index_sha)
-    for entry in (lock['tokenizer'],lock['validation']):
-        retrieve(root,prefix,entry,a.pack_revision,token)
-    read_lock(root,corpus_cfg(campaign.cfg),campaign.recipe_sha,a.lock_sha)
+    retrieve(root,prefix,lock['tokenizer'],a.pack_revision,token)
+    if validation:
+        retrieve(root,prefix,lock['validation'],a.pack_revision,token)
+    read_lock(root,corpus_cfg(campaign.cfg),campaign.recipe_sha,a.lock_sha, check_validation=validation)
     require(index['schema']=='ethiel.grounded-native-bundles.v1' and index['lock_sha256']==a.lock_sha and
             len(index['rounds'])==len(campaign.p['rounds']),'invalid bundle index')
     return prefix,lock,index
@@ -77,7 +79,7 @@ def main(a):
         a.path.mkdir()
         with TemporaryDirectory() as td:
             corpus=Path(td)/'locked'
-            prep,lock,index=preparation(corpus,a,c,token)
+            prep,lock,index=preparation(corpus,a,c,token,validation=True)
             # Exercise private transport of both ends without any training.
             for rnd in (1,len(c.p['rounds'])):
                 item=index['rounds'][rnd-1]
@@ -101,7 +103,7 @@ def main(a):
             key=Path(td)/key_name
             with open(os.devnull,'wb') as sink:
                 subprocess.run(['age-keygen','-o',key],check=True,stdout=sink,stderr=sink)
-            rev=publish(api,token,prefix,head,{STATE:a.path/STATE,CKPT:a.path/CKPT,'initial.ethckpt':a.path/CKPT,
+            rev=publish(api,token,prefix,head,{STATE:a.path/STATE,'initial.ethckpt':a.path/CKPT,
                                              'initial.json':a.path/STATE,key_name:key})
         print(f'Random initialization saved and verified at {rev}. No optimizer ran.')
         return
@@ -110,33 +112,76 @@ def main(a):
     parent=read(remote(f'{prefix}/{STATE}',pinned,token)); b=parent['binding']
     require(b['pass_id']==a.pass_id and b['source_sha']==a.source_sha and
             b['recipe_sha256']==c.recipe_sha and b['runtime_sha256']==c.runtime_sha,'pass binding drift')
+    current=parent['round']
+    artifact_receipt=parent.get('checkpoint_artifact')
+    if a.mode=='publish-round':
+        candidate=descriptor({'id':a.artifact_id,'run_id':os.getenv('GITHUB_RUN_ID'),
+                              'checkpoint_sha256':a.checkpoint_sha,'state_sha256':a.state_sha})
+        draft=read(a.path/STATE); c.check_state(draft,b,a.round)
+        require(digest(a.path/STATE)==candidate['state_sha256'] and digest(a.path/CKPT)==candidate['checkpoint_sha256']
+                and file_fact(a.path/CKPT)==draft['checkpoint'],'candidate differs from verified Actions artifact')
+        verify_live(candidate)
+        final=a.round==len(c.p['rounds'])
+        if current==a.round:
+            # If the commit succeeded but the job failed during readback, don't advance again.
+            c.check_state(parent,b,a.round)
+            require(parent['published_artifact']==candidate and parent['checkpoint']==draft['checkpoint'],
+                    'another round candidate was already committed')
+            if final:
+                verify_checkpoint(remote(f'{prefix}/final.ethckpt',head,token,force=True),draft['checkpoint'])
+            obsolete=parent['obsolete_artifacts']
+        else:
+            c.check_state(parent,b,a.round-1)
+            require(draft['parent_sha256']==parent['checkpoint']['sha256'],'candidate does not follow the current parent')
+            obsolete=([descriptor(artifact_receipt)['id']] if current else [])+([candidate['id']] if final else [])
+            state={**draft,'published_artifact':candidate,'checkpoint_artifact':None if final else candidate,
+                   'obsolete_artifacts':obsolete}
+            state_file=a.path/'committed.json'; dump(state_file,state)
+            files={STATE:state_file,f'rounds/{a.round:04}.json':state_file}
+            if final:
+                files['final.ethckpt']=a.path/CKPT
+            publish(api,token,prefix,head,files)
+        emit(obsolete_artifacts=','.join(ident(i) for i in obsolete))
+        print(f'Verified round {a.round}; {draft["cumulative_targets"]:,} / {c.p["total_targets"]:,} targets.')
+        return
     c.check_state(parent,b,a.round-1)
     if a.mode=='gate':
         caps=exact(remote(f'{prefix}/capacity.json',revision(a.capacity_revision),token),a.capacity_sha)
         capacity(c,b,caps)
-        # Verify the currently committed parent before authorizing any owner.
-        require(file_fact(remote(f'{prefix}/{CKPT}',pinned,token))==parent['checkpoint'],'private parent readback mismatch')
+        if current:
+            d=descriptor(artifact_receipt)
+            require(d['checkpoint_sha256']==parent['checkpoint']['sha256'],'checkpoint artifact not bound to parent')
+            verify_live(d)
+        else:
+            verify_checkpoint(remote(f'{prefix}/initial.ethckpt',pinned,token),parent['checkpoint'])
+            d={'id':'','run_id':''}
         with TemporaryDirectory() as td:
             key=Path(td)/key_name
             key.write_bytes(remote(f'{prefix}/{key_name}',pinned,token).read_bytes()); key.chmod(0o600)
             recipient=subprocess.check_output(['age-keygen','-y',key],text=True).strip()
-        emit(parent_revision=pinned,recipient=recipient,
+        emit(parent_revision=pinned,recipient=recipient,artifact_id=d['id'],artifact_run=d['run_id'],
              matrix='{"owner":['+','.join(str(i) for i in c.owners)+']}')
         return
-    if a.mode=='publish-round':
-        draft=read(a.path/STATE); c.check_state(draft,b,a.round)
-        require(draft['parent_sha256']==parent['checkpoint']['sha256'] and file_fact(a.path/CKPT)==draft['checkpoint'],
-                'candidate is not the successor of the current parent')
-        # Overwrite only the live pointer and checkpoint. Keep compact per-round
-        # receipts; immutable Hub history still consumes backing storage.
-        rev=publish(api,token,prefix,head,{STATE:a.path/STATE,CKPT:a.path/CKPT,f'rounds/{a.round:04}.json':a.path/STATE})
-        print(f'Verified private round {a.round}; {draft["cumulative_targets"]:,} / {c.p["total_targets"]:,} targets. Revision {rev}.')
+    if a.mode=='candidate-key':
+        # Same pinned pass custody key; a commit job needs no tokenizer or round data.
+        with a.key.open('xb',opener=lambda path,flags: os.open(path,flags,0o600)) as f:
+            f.write(remote(f'{prefix}/{key_name}',pinned,token).read_bytes())
         return
     require(a.mode=='inputs','unknown transport mode')
-    ckpt=remote(f'{prefix}/{CKPT}',pinned,token)
-    require(file_fact(ckpt)==parent['checkpoint'],'parent bytes differ from state')
-    a.path.mkdir()
-    shutil.copyfile(ckpt,a.path/CKPT); dump(a.path/STATE,parent); dump(a.path/'binding.json',b)
+    a.path.mkdir(mode=0o700)
+    if current:
+        with TemporaryDirectory() as td:
+            key=Path(td)/key_name
+            key.write_bytes(remote(f'{prefix}/{key_name}',pinned,token).read_bytes()); key.chmod(0o600)
+            decrypt(a.handoff,a.path,key,artifact_receipt,state=False)
+    else:
+        ckpt=remote(f'{prefix}/initial.ethckpt',pinned,token)
+        try:
+            os.link(ckpt.resolve(),a.path/CKPT)
+        except OSError:
+            shutil.copyfile(ckpt,a.path/CKPT)
+    verify_checkpoint(a.path/CKPT,parent['checkpoint'])
+    dump(a.path/STATE,parent); dump(a.path/'binding.json',b)
     a.pack_revision=b['pack_revision']; a.pack_run=b['pack_run']; a.lock_sha=b['lock_sha256']; a.index_sha=b['index_sha256']
     with TemporaryDirectory() as td:
         corpus=Path(td)/'locked'
@@ -155,11 +200,12 @@ def main(a):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode',choices=('probe','stage','publish-init','gate','inputs','publish-round'))
+    p.add_argument('mode',choices=('probe','stage','publish-init','gate','inputs','candidate-key','publish-round'))
     p.add_argument('--pass-id'); p.add_argument('--source-sha',default=os.getenv('GITHUB_SHA'))
     p.add_argument('--pack-run'); p.add_argument('--pack-revision'); p.add_argument('--lock-sha'); p.add_argument('--index-sha')
     p.add_argument('--capacity-revision'); p.add_argument('--capacity-sha'); p.add_argument('--parent-revision')
     p.add_argument('--round',type=int); p.add_argument('--owner',type=int); p.add_argument('--path',type=Path); p.add_argument('--key',type=Path); p.add_argument('--inputs',type=Path)
+    p.add_argument('--handoff',type=Path); p.add_argument('--artifact-id'); p.add_argument('--checkpoint-sha'); p.add_argument('--state-sha')
     try:
         main(p.parse_args())
     except Exception as e:

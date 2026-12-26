@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Private transport for GitHub-only CPU packing. This module cannot start training."""
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 
-from campaign import ROOT, artifact, digest, dump, fact, intake, lock_corpus, read, require
+from campaign import ROOT, artifact, digest, dump, fact, intake, lock_corpus, pack_bucket, read, require
 from native_cpu import DEFAULT, compile_plan, corpus_cfg, native_info
 from native_cpu_bundles import build_round, seal_index
 
 sys.path.insert(0,str(ROOT/'scripts/data'))
-from ethiel135_campaign_store import archive, remote, revision, writer
+from ethiel135_campaign_store import REPO, archive, remote, revision, writer, hf_hub_download
 
 PREFIX='grounded-native-cpu-3b'
 
@@ -36,6 +38,15 @@ def retrieve(root, prefix, entry, rev, token):
     artifact(root,entry)
 
 
+@contextmanager
+def transient_remote(root, prefix, entry, rev, token):
+    path=safe_path(entry['path'])
+    with TemporaryDirectory(dir=root) as td:
+        local=Path(hf_hub_download(REPO,f'{prefix}/{path}',revision=revision(rev),token=token,cache_dir=td))
+        require(local.stat().st_size==entry['bytes'] and digest(local)==entry['sha256'],'temporary download failed digest verification')
+        yield local
+
+
 def get_manifest(root, rev, expected, token):
     require(re.fullmatch('[a-f0-9]{64}',expected) is not None,'expected exact intake SHA-256')
     path=remote(f'{PREFIX}/intake/intake.json',rev,token)
@@ -49,15 +60,9 @@ def prepare_args(a, cfg, recipe_sha, token):
     require(d['schema']=='ethiel.grounded-intake.v1' and d['status']=='approved' and d['recipe_sha256']==recipe_sha,
             'private intake is not approved for the native CPU recipe')
     files=[d['tokenizer'],d['validation'],*d['audits'].values()]
-    if a.mode=='fetch-source':
-        require(a.source in {s['id'] for s in cfg['sources']}, 'unknown packing source')
-        files += d['sources'][a.source]
-        # Refuse instead of exhausting the hosted runner before packing.
-        raw=sum(x['bytes'] for x in d['sources'][a.source]); packed=3_000_000_000*next(s['share'] for s in cfg['sources'] if s['id']==a.source)//100*3
-        require(shutil.disk_usage(a.root).free > raw+packed+1_000_000_000,'not enough runner scratch for this source')
     for entry in files:
         retrieve(a.root,f'{PREFIX}/intake',entry,a.intake_revision,token)
-    intake(a.root,corpus_cfg(cfg),recipe_sha,raw_sources={a.source} if a.mode=='fetch-source' else set())
+    intake(a.root,corpus_cfg(cfg),recipe_sha,raw_sources=set())
 
 
 def run(a):
@@ -66,9 +71,16 @@ def run(a):
     revision(a.intake_revision)
     api,token=writer()
     base=f'{PREFIX}/preparation/gh-{a.run_id}'
-    if a.mode.startswith('fetch-'):
+    if a.mode in ('pack-on-demand','fetch-lock'):
         a.root.mkdir(parents=True,exist_ok=True)
         prepare_args(a,cfg,sha,token)
+    if a.mode=='pack-on-demand':
+        def take(entry):
+            require(type(entry['bytes']) is int and entry['bytes']>0 and
+                    shutil.disk_usage(a.root).free>3*entry['bytes']+1_000_000_000,'not enough scratch for the next approved raw shard')
+            return transient_remote(a.root,f'{PREFIX}/intake',entry,a.intake_revision,token)
+        env={'PATH':os.defpath,'LANG':'C.UTF-8'}
+        pack_bucket(a.root,cc,sha,a.source,a.binary,input_window=take,native_env=env)
     if a.mode=='publish-source':
         require(a.source in p['prepare_matrix'],'unknown packing bucket')
         d=a.root/'packed'/a.source
@@ -93,15 +105,18 @@ def run(a):
         require(data['intake_sha256']==a.intake_sha256 and data['recipe_sha256']==sha,'wrong corpus lock identity')
         bundle_root=a.root/'transport'
         entries=[]
-        # Each marker makes a failed publication safely resumable. All bytes are
-        # checked by the consumer against the index at the final immutable revision.
+        # Read each bounded batch back before freeing the local bundle files.
+        # Existing markers make failed publication safely resumable.
         for lo in range(1,len(p['rounds'])+1,32):
             batch=[build_round(a.root,bundle_root,p,data,r) for r in range(lo,min(lo+32,len(p['rounds'])+1))]
             entries.extend(batch)
             mark=f'batch-{lo:04}.json'
             dump(bundle_root/mark,batch)
-            archive(api,token,base,[(x['path'],bundle_root/x['path']) for x in batch]+[(mark,bundle_root/mark)],mark)
-        index=seal_index(bundle_root,p,digest(lock),entries)
+            rev=archive(api,token,base,[(x['path'],bundle_root/x['path']) for x in batch]+[(mark,bundle_root/mark)],mark)
+            for item in batch:
+                with transient_remote(a.root,base,item,rev,token):
+                    (bundle_root/item['path']).unlink()
+        index=seal_index(bundle_root,p,digest(lock),entries,verify_files=False)
         files=[('corpus.lock.json',lock),('intake.json',a.root/'intake.json'),('bundle-index.json',index)]
         for key in ('tokenizer','validation'):
             files.append((data[key]['path'],artifact(a.root,data[key])))
@@ -112,7 +127,7 @@ def run(a):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode',choices=('fetch-source','publish-source','fetch-lock','seal-lock','publish-lock'))
+    p.add_argument('mode',choices=('pack-on-demand','publish-source','fetch-lock','seal-lock','publish-lock'))
     p.add_argument('--root',type=Path,required=True); p.add_argument('--run-id',required=True)
     p.add_argument('--intake-revision',required=True); p.add_argument('--intake-sha256',required=True)
     p.add_argument('--source'); p.add_argument('--receipts',type=Path,default=Path('receipts'))
