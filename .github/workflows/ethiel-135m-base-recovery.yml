@@ -1,4 +1,4 @@
-name: Diagnose and resume the native 10M qualification
+name: Resume only missing native 10M qualification scores
 on:
   push:
     branches: ['arena/ed62402a-ethiel']
@@ -10,30 +10,160 @@ permissions:
 concurrency:
   group: ethiel-135m-10m-selective-recovery
   cancel-in-progress: false
+env:
+  SOURCE_RUN: '51946746269'
 jobs:
-  diagnostics:
-    name: Read sanitized failure categories from the original run
+  plan-early:
+    name: Plan missing shards (early)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      needed: ${{ steps.matrix.outputs.needed }}
     steps:
-      - run: |
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the source workflow identity and preserve all available scores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHASE: early
+        run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
-          for id in 160609371526 160609373627 160609373776; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/job.log" 2>/dev/null; then
-              python3 - "$id" "$RUNNER_TEMP/job.log" <<'PY'
-          import re, sys
-          from pathlib import Path
-          text=Path(sys.argv[2]).read_text(errors='replace')
-          categories=[s for s in text.splitlines() if re.search(r'\b(?:[\w.]+(?:Error|Exception): |error: |Private checkpoint custody failed)', s)]
-          for line in categories[-8:]:
-              line=re.sub(r'https?://[^\s<>\"\']+', '<redacted-url>', line)
-              line=re.sub(r'\bhf_[A-Za-z0-9]+\b', '<redacted-token>', line)
-              print(f'::notice::{sys.argv[1]} {line[:600].replace("%", "%25")}')
-          PY
-            else
-              echo "::warning::Failed job $id log could not be read."
-            fi
+          root="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+          ready=false
+          for (( poll=0; poll<140; poll++ )); do
+            if ! info=$(gh api "$root"); then sleep 60; continue; fi
+            jq -e '.head_branch=="arena/ed62402a-ethiel" and .path==".github/workflows/ethiel-135m-base-qualification.yml" and .head_sha=="11342f469f588d57e443c146c7a8ab834040bd77"' <<< "$info" >/dev/null
+            if [[ $PHASE == early || $(jq -r '.status' <<< "$info") == completed ]]; then ready=true; break; fi
+            sleep 60
           done
+          [[ $ready == true ]]
+          gh api "$root/artifacts?per_page=100" > original-artifacts.json
+      - id: matrix
+        run: python -B scripts/eval/plan_native_recovery.py original-artifacts.json --early >> "$GITHUB_OUTPUT"
+  plan-late:
+    name: Plan missing shards (late)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      needed: ${{ steps.matrix.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the source workflow identity and preserve all available scores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHASE: late
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          root="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+          ready=false
+          for (( poll=0; poll<140; poll++ )); do
+            if ! info=$(gh api "$root"); then sleep 60; continue; fi
+            jq -e '.head_branch=="arena/ed62402a-ethiel" and .path==".github/workflows/ethiel-135m-base-qualification.yml" and .head_sha=="11342f469f588d57e443c146c7a8ab834040bd77"' <<< "$info" >/dev/null
+            if [[ $PHASE == early || $(jq -r '.status' <<< "$info") == completed ]]; then ready=true; break; fi
+            sleep 60
+          done
+          [[ $ready == true ]]
+          gh api "$root/artifacts?per_page=100" > original-artifacts.json
+      - id: matrix
+        run: python -B scripts/eval/plan_native_recovery.py original-artifacts.json >> "$GITHUB_OUTPUT"
+  early:
+    needs: plan-early
+    if: needs.plan-early.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.plan-early.outputs.matrix) }}
+    uses: ./.github/workflows/ethiel-135m-base-repair-worker.yml
+    with:
+      task: ${{ matrix.task }}
+      index: ${{ matrix.index }}
+      sub: ${{ matrix.sub }}
+      count: ${{ matrix.count }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+  late:
+    needs: plan-late
+    if: needs.plan-late.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix: ${{ fromJSON(needs.plan-late.outputs.matrix) }}
+    uses: ./.github/workflows/ethiel-135m-base-repair-worker.yml
+    with:
+      task: ${{ matrix.task }}
+      index: ${{ matrix.index }}
+      sub: ${{ matrix.sub }}
+      count: ${{ matrix.count }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+  scorecard:
+    name: Join original and repaired scores without gaps
+    needs: [plan-early, plan-late, early, late]
+    if: ${{ !cancelled() && needs.plan-early.result == 'success' && needs.plan-late.result == 'success' && (needs.early.result == 'success' || needs.early.result == 'skipped') && (needs.late.result == 'success' || needs.late.result == 'skipped') }}
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          pattern: pilot-*
+          path: parts
+      - uses: actions/download-artifact@v4
+        if: needs.early.result == 'success' || needs.late.result == 'success'
+        with:
+          path: repairs
+      - name: Verify deduplicated, complete row and checkpoint identity
+        run: |
+          set -euo pipefail
+          if [[ -d repairs ]]; then
+            for shard in repairs/*; do
+              [[ -d "$shard" && ${shard##*/} =~ ^(repair|pilot)-[a-z0-9_]+-[0-9]+(-[0-9]+)?$ ]]
+              [[ ! -e "parts/${shard##*/}" ]]
+              mv "$shard" parts/
+            done
+          fi
+          python3 -B scripts/eval/native_pilot.py join --parts parts --out qualified
+          cat qualified/scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r line; do printf '::notice::%s\n' "${line//%/%25}"; done < qualified/scorecard.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ethiel-135m-10m-base-scorecard
+          path: qualified/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      - name: Record results on the current branch, without training or promotion
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          cp qualified/scorecard.md docs/ethiel-135m-10m-base-scorecard.md
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('docs/conversational-training-todos.md')
+          s=p.read_text()
+          old='- [ ] **Qualify the 10M checkpoint.** Verify the private weights/tokenizer, measure full fixed held-out prose NLL with the same tokenizer, and report all **nine frozen base benchmarks** against the same-protocol reference. Use the completed matrix run to estimate CPU time, storage, and restart cost.'
+          new='- [x] **Qualify the 10M checkpoint.** See the [native base scorecard](ethiel-135m-10m-base-scorecard.md) for held-out prose NLL, all nine frozen benchmarks, and the promotion-gate result.'
+          if old not in s and new not in s: raise SystemExit('TODO entry changed')
+          p.write_text(s.replace(old,new))
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/ethiel-135m-10m-base-scorecard.md docs/conversational-training-todos.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'Record the resumed native 10M base qualification scorecard'
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi

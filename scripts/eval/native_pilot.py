@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 from statistics import mean
 import sys
+import time
 
 import reference as r
 
@@ -16,6 +17,7 @@ ROOT = r.ROOT
 RUN = 51844825596
 REV = 'ac240a9014f344e18715fb25aa471e19931edc28'
 TARGETS = 9_999_914
+CHECKPOINT_SHA = "7a192720ec08048052aeb939971637eab90b6823d6a2f5ec44d8d9e6605ac44c"
 # Heavy tasks first. Splitting always uses absolute pinned row indices.
 SHARDS = dict(gsm8k=12, triviaqa=7, mmlu_cloze=8, hellaswag=6, arc=1, piqa=1, commonsenseqa=1, winogrande=1, openbookqa=1)
 GATE = ('hellaswag', 'arc', 'piqa')
@@ -63,6 +65,7 @@ def fetch(out, prose):
           manifest['totalTargets']==TARGETS, 'private matrix checkpoint did not match the completed pilot')
     check(manifest['tokenizer']=={k:lock['tokenizer'][k] for k in ('sha256','bytes')} and
           manifest['validation']=={k:lock['splits']['pretrain']['validation'][k] for k in ('sha256','bytes')}, 'lock drift')
+    check(state['checkpoint']['sha256']==CHECKPOINT_SHA, 'final checkpoint digest drift')
     out.mkdir()
     download(f'{PREFIX}/round-06/candidate.ethckpt', REV, token, out/'model.ethckpt', state['checkpoint'])
     download(f'{PREFIX}/campaign-inputs/tokenizer.ethtok', REV, token, out/'tokenizer.ethtok', manifest['tokenizer'])
@@ -122,9 +125,15 @@ class Native:
             yield bytes.fromhex(output).decode('utf-8',errors='replace')
 
 
+def bounds(n, index, total, sub=0, pieces=1):
+    lo,hi = n*index//total, n*(index+1)//total
+    return lo+(hi-lo)*sub//pieces, lo+(hi-lo)*(sub+1)//pieces
+
+
 def cell(a):
     task = a.task
     check(task in r.CONFIG['base_suite'] and 0 <= a.index < SHARDS[task], 'invalid benchmark slice')
+    check(0 <= a.sub_index < a.sub_count <= 16, 'invalid recovery subdivision')
     pin = read(a.inputs/'identity.json')
     check(pin['repo_revision']==REV and pin['training_targets']==TARGETS, 'wrong checkpoint identity')
     sys.path.insert(0, str(a.recipe/'text/evaluation'))
@@ -132,10 +141,26 @@ def cell(a):
 
     def window(conf, n):
         total = SHARDS[task]
-        start,end = n*a.index//total, n*(a.index+1)//total
+        start,end = bounds(n,a.index,total,a.sub_index,a.sub_count)
         coverage[conf] = {'start':start,'end':end,'total':n}
         return start,end
 
+    # Retry only public dataset acquisition, before any scoring outputs are made.
+    if a.retry_datasets:
+        original = r.rows_for
+
+        def load(task, conf, spec, split):
+            for delay in (0, 10, 30):
+                if delay:
+                    time.sleep(delay)
+                try:
+                    return original(task, conf, spec, split)
+                except (OSError, RuntimeError) as e:
+                    if delay == 30:
+                        raise
+                    print(f'::warning::Public dataset retrieval failed ({type(e).__name__}); retrying the pinned split.', flush=True)
+
+        r.rows_for = load
     native = Native(['bash',str(ROOT/'scripts/ci/ethiel-native-eval-container.sh'),'wire',str(a.inputs.resolve())])
     failed = True
     try:
@@ -144,6 +169,8 @@ def cell(a):
     finally:
         native.close(failed)
     payload = {'protocol':r.PROTOCOL['id'],'checkpoint':pin,'task':task,'index':a.index,'coverage':coverage,'result':report}
+    if a.sub_count > 1:
+        payload['subdivision'] = {'index':a.sub_index,'count':a.sub_count}
     dump(a.out,payload)
     print(f'::notice::{task} shard {a.index}: {sum(c["end"]-c["start"] for c in coverage.values())} frozen rows completed.')
 
@@ -162,6 +189,37 @@ def prose(a):
     print(f'::notice::Full held-out dataset: {lock["records"]} records, {lock["targets"]:,} targets. Round 1 NLL {values["round1"]["nll"]}; final NLL {values["final"]["nll"]}.')
 
 
+def recovered(root, task, idx, pin):
+    direct = root/f'pilot-{task}-{idx}'/'part.json'
+    if direct.exists():
+        return read(direct)
+    paths = list(root.glob(f'repair-{task}-{idx}-*/part.json'))
+    check(paths, f'missing {task} shard {idx}')
+    parts = sorted((read(p) for p in paths), key=lambda p:p['subdivision']['index'])
+    first = parts[0]
+    expected = first['subdivision']['count']
+    check(expected==len(parts) and 1<expected<=16, 'incomplete recovered shard')
+    configs = set(r.CONFIG['tasks'][task]['configs'])
+    restored = {c:{'outcomes':[],'demonstration_ids':{}} for c in configs}
+    coverage = {}
+    for i,p in enumerate(parts):
+        check(p['subdivision']=={'index':i,'count':expected} and p['checkpoint']==pin and
+              p['task']==task and p['index']==idx and p['protocol']==r.PROTOCOL['id'] and
+              set(p['coverage'])==configs and set(p['result']['details'])==configs, 'wrong recovered shard')
+        for c in configs:
+            a = p['coverage'][c]
+            n = first['coverage'][c]['total']
+            lo,hi = bounds(n,idx,SHARDS[task],i,expected)
+            d = p['result']['details'][c]
+            check(a=={'start':lo,'end':hi,'total':n} and len(d['outcomes'])==hi-lo and
+                  not (restored[c]['demonstration_ids'].keys() & d['demonstration_ids'].keys()), 'wrong recovered row coverage')
+            restored[c]['outcomes'].extend(d['outcomes'])
+            restored[c]['demonstration_ids'].update(d['demonstration_ids'])
+            start,end = bounds(n,idx,SHARDS[task])
+            coverage[c] = {'start':start,'end':end,'total':n}
+    return {**first,'coverage':coverage,'result':{'details':restored}}
+
+
 def join(root,out):
     prose_result=read(root/'pilot-prose'/'part.json')
     pin=prose_result['checkpoint']
@@ -178,7 +236,7 @@ def join(root,out):
         counts={c:0 for c in spec['configs']}
         totals={c:0 for c in spec['configs']}
         for idx in range(SHARDS[task]):
-            p=read(root/f'pilot-{task}-{idx}'/'part.json')
+            p=recovered(root,task,idx,pin)
             check(p['checkpoint']==pin and p['task']==task and p['index']==idx and p['protocol']==r.PROTOCOL['id'] and
                   set(p['coverage'])==set(spec['configs']) and set(p['result']['details'])==set(spec['configs']), 'wrong benchmark shard')
             for c in spec['configs']:
@@ -202,6 +260,8 @@ def join(root,out):
         '| Benchmark | Ethiel 135M | SmolLM2-135M base | Rows |','|---|---:|---:|---:|']
     for task,v in rows.items():
         md.append(f'| {task} | {v["score"]:.3f}% | {v["reference"]:.3f}% | {sum(c["n"] for c in v["configs"].values()):,} |')
+    for cfg, row in rows['arc']['configs'].items():
+        md.append(f'| ↳ {cfg} | {row["score"]:.3f}% | — | {row["n"]:,} |')
     p=prose_result['scores'];md.extend(['',f'Fixed held-out prose NLL: **{p["round1"]["nll"]} → {p["final"]["nll"]}** (Round 1 to 10M, {p["final"]["records"]} records / {int(p["final"]["targets"]):,} targets).','',
          f'**Base promotion gate:** mean {a:.3f}% vs {b:.3f}% ({gap:+.3f} pp), **{"pass" if eligible else "not met"}**. The required gap is at most 2 pp. No additional training or SFT was run.','',
          'ARC is the arithmetic mean of ARC-Easy and ARC-Challenge; the JSON report contains both sub-scores. The sealed final suite was not accessed.'])
@@ -214,6 +274,8 @@ def main():
     p.add_argument('mode',choices=('matrix','fetch','cell','prose','join'))
     for k in ('inputs','recipe','out','parts'): p.add_argument(f'--{k}',type=Path)
     p.add_argument('--task');p.add_argument('--index',type=int);p.add_argument('--with-prose',action='store_true')
+    p.add_argument('--sub-index',type=int,default=0);p.add_argument('--sub-count',type=int,default=1)
+    p.add_argument('--retry-datasets',action='store_true')
     a=p.parse_args()
     if a.mode=='matrix': print(json.dumps({'include':[{'task':t,'index':i} for t,n in SHARDS.items() for i in range(n)]}))
     elif a.mode=='fetch':
