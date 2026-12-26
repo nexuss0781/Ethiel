@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/ethiel-grounded-native-cpu-train.yml'
+      - 'scripts/ci/ethiel-grounded-native-offline.sh'
   workflow_dispatch:
     inputs:
       pass_id:
@@ -32,7 +33,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ethiel-grounded-native-3b
+  group: ${{ github.event_name == 'workflow_dispatch' && 'ethiel-grounded-native-3b' || 'ethiel-grounded-native-registration' }}
   cancel-in-progress: false
 env:
   PASS_ID: ${{ inputs.pass_id }}
@@ -46,12 +47,14 @@ jobs:
   registration:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: python3 -B scripts/fresh/native_cpu.py plan --out "$RUNNER_TEMP/plan.json"
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-grounded-native-offline.sh build
   gate:
     if: github.repository == 'nexuss0781/Ethiel' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

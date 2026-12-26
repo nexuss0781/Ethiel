@@ -91,7 +91,8 @@ def main(a):
         dump(a.path/'binding.json',b)
         return
     if a.mode=='publish-init':
-        b=c.identity(Path('inputs'))
+        require(a.inputs is not None,'initialization binding location is required')
+        b=c.identity(a.inputs)
         state=read(a.path/STATE); c.check_state(state,b,0)
         require(b['pass_id']==a.pass_id and b['source_sha']==a.source_sha and
                 state['checkpoint']==file_fact(a.path/CKPT),'wrong initial checkpoint')
@@ -158,7 +159,7 @@ if __name__=='__main__':
     p.add_argument('--pass-id'); p.add_argument('--source-sha',default=os.getenv('GITHUB_SHA'))
     p.add_argument('--pack-run'); p.add_argument('--pack-revision'); p.add_argument('--lock-sha'); p.add_argument('--index-sha')
     p.add_argument('--capacity-revision'); p.add_argument('--capacity-sha'); p.add_argument('--parent-revision')
-    p.add_argument('--round',type=int); p.add_argument('--owner',type=int); p.add_argument('--path',type=Path); p.add_argument('--key',type=Path)
+    p.add_argument('--round',type=int); p.add_argument('--owner',type=int); p.add_argument('--path',type=Path); p.add_argument('--key',type=Path); p.add_argument('--inputs',type=Path)
     try:
         main(p.parse_args())
     except Exception as e:

@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ethiel-grounded-native-3b
+  group: ${{ inputs.pass_id != '' && 'ethiel-grounded-native-3b' || 'ethiel-grounded-native-intake-probe' }}
   cancel-in-progress: false
 env:
   PASS_ID: ${{ inputs.pass_id }}
@@ -38,6 +38,8 @@ jobs:
     if: github.repository == 'nexuss0781/Ethiel' && inputs.pass_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    outputs:
+      status: ${{ steps.probe.outputs.status }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,15 +47,42 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/campaign"
           "$RUNNER_TEMP/campaign/bin/pip" install -q huggingface-hub==0.36.0
-      - env:
+      - id: probe
+        env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: '"$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe --path intake-probe.json'
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe --path intake-probe.json
+          jq -r '"status=" + (if .approved_manifest_header then "candidate" elif .intake_present then "unapproved" else "absent" end)' intake-probe.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: grounded-intake-probe
           path: intake-probe.json
           if-no-files-found: error
           retention-days: 2
+  intake-absent:
+    name: Private intake manifest absent
+    if: needs.probe.outputs.status == 'absent'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'No intake manifest at the required private path. Packing and model initialization are blocked.'
+  intake-unapproved:
+    name: Private intake manifest present but not approved for this recipe
+    if: needs.probe.outputs.status == 'unapproved'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The private manifest is not marked approved for the exact 3B recipe.'
+  intake-candidate:
+    name: Private intake candidate present (not yet packed)
+    if: needs.probe.outputs.status == 'candidate'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'An intake candidate is available. Verify audits and pack before initialization.'
   initialize:
     if: github.repository == 'nexuss0781/Ethiel' && github.event_name == 'workflow_dispatch' && inputs.pass_id != ''
     runs-on: ubuntu-24.04
@@ -76,4 +105,4 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py publish-init \
-              --pass-id "$PASS_ID" --path offline-output/init
+              --pass-id "$PASS_ID" --inputs inputs --path offline-output/init
