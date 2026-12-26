@@ -6,12 +6,22 @@ on:
   workflow_dispatch:
     inputs:
       intake_revision:
-        description: Immutable private Hub intake commit, 40 lowercase hex characters
+        description: Immutable private Hub commit containing the reviewed inventory or existing intake
         required: true
         type: string
       intake_sha256:
-        description: Approved byte digest of grounded-native-cpu-3b/intake/intake.json
+        description: Exact SHA-256 of reviewed-inputs.json (or intake.json in prebuilt mode)
         required: true
+        type: string
+      input_kind:
+        description: Compile reviewed raw inputs or use an already compiled intake
+        type: choice
+        default: reviewed
+        options:
+          - reviewed
+          - prebuilt
+      pass_id:
+        description: Optional new pass name to also create verified random initial weights (no optimization)
         type: string
 permissions:
   contents: read
@@ -37,8 +47,11 @@ jobs:
   plan:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    timeout-minutes: 210
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      revision: ${{ steps.compile.outputs.intake_revision || steps.prebuilt.outputs.intake_revision }}
+      sha: ${{ steps.compile.outputs.intake_sha256 || steps.prebuilt.outputs.intake_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +61,25 @@ jobs:
           [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$INTAKE_REVISION" =~ ^[0-9a-f]{40}$ && "$INTAKE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           matrix=$(python3 -B scripts/fresh/native_cpu.py plan | jq -ce '{source:.prepare_matrix}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - if: inputs.input_kind == 'reviewed'
+        run: |
+          make -j2
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - id: compile
+        if: inputs.input_kind == 'reviewed'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_intake_store.py \
+            --revision "$INTAKE_REVISION" --sha256 "$INTAKE_SHA256" --binary "$GITHUB_WORKSPACE/build/ethiel"
+      - id: prebuilt
+        if: inputs.input_kind == 'prebuilt'
+        run: |
+          printf 'intake_revision=%s\nintake_sha256=%s\n' "$INTAKE_REVISION" "$INTAKE_SHA256" >> "$GITHUB_OUTPUT"
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/grounded-hub-cache"
   pack:
     needs: plan
     runs-on: ubuntu-24.04
@@ -58,6 +90,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       SOURCE: ${{ matrix.source }}
+      INTAKE_REVISION: ${{ needs.plan.outputs.revision }}
+      INTAKE_SHA256: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,9 +126,16 @@ jobs:
       - if: always()
         run: rm -rf -- "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/grounded-hub-cache"
   lock:
-    needs: pack
+    needs: [plan, pack]
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    env:
+      INTAKE_REVISION: ${{ needs.plan.outputs.revision }}
+      INTAKE_SHA256: ${{ needs.plan.outputs.sha }}
+    outputs:
+      revision: ${{ steps.publish.outputs.revision }}
+      lock_sha: ${{ steps.publish.outputs.lock_sha }}
+      index_sha: ${{ steps.publish.outputs.index_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,7 +162,8 @@ jobs:
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_store.py seal-lock \
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
             --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
-      - name: Publish the corpus lock only to private custody
+      - id: publish
+        name: Publish the corpus lock only to private custody
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/grounded-hub-cache
@@ -130,6 +172,8 @@ jobs:
             --root "$RUNNER_TEMP/corpus" --run-id "$GITHUB_RUN_ID" \
             --intake-revision "$INTAKE_REVISION" --intake-sha256 "$INTAKE_SHA256"
           cat receipts/corpus-lock-receipt.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"revision=\(.revision)\nlock_sha=\(.corpus_lock_sha256)\nindex_sha=\(.bundle_index_sha256)"' \
+            receipts/corpus-lock-receipt.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: grounded-cpu-3b-private-lock-receipt
@@ -138,3 +182,15 @@ jobs:
           overwrite: true
       - if: always()
         run: rm -rf -- "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/grounded-hub-cache"
+  initialize:
+    if: inputs.pass_id != ''
+    needs: lock
+    uses: ./.github/workflows/ethiel-grounded-native-cpu-stage.yml
+    with:
+      pass_id: ${{ inputs.pass_id }}
+      pack_run: ${{ format('{0}', github.run_id) }}
+      pack_revision: ${{ needs.lock.outputs.revision }}
+      lock_sha: ${{ needs.lock.outputs.lock_sha }}
+      index_sha: ${{ needs.lock.outputs.index_sha }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}

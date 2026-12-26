@@ -75,10 +75,11 @@ def run(a):
         a.root.mkdir(parents=True,exist_ok=True)
         prepare_args(a,cfg,sha,token)
     if a.mode=='pack-on-demand':
+        raw_rev=revision(read(a.root/'intake.json').get('source_revision',a.intake_revision))
         def take(entry):
             require(type(entry['bytes']) is int and entry['bytes']>0 and
                     shutil.disk_usage(a.root).free>3*entry['bytes']+1_000_000_000,'not enough scratch for the next approved raw shard')
-            return transient_remote(a.root,f'{PREFIX}/intake',entry,a.intake_revision,token)
+            return transient_remote(a.root,f'{PREFIX}/intake',entry,raw_rev,token)
         env={'PATH':os.defpath,'LANG':'C.UTF-8'}
         pack_bucket(a.root,cc,sha,a.source,a.binary,input_window=take,native_env=env)
     if a.mode=='publish-source':

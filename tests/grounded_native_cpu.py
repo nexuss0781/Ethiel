@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/fresh'))
 from campaign import AUDITS,digest,dump,fact,lock_corpus,pack_bucket,read,read_lock
 from native_cpu_bundles import build_round, owner_bytes, seal_index
+from native_cpu_intake import REVIEW_AUDITS, compile_intake, draft, validate as validate_review
 from native_cpu_handoff import check_metadata, decrypt, encrypt
 from native_cpu_round import CKPT, STATE, TOK, Pass, capacity, file_fact
 from native_cpu import DEFAULT,FIXTURES,compile_plan,corpus_cfg,materialize,native_info,rows_for,verify
@@ -113,6 +114,39 @@ def rejects(fn, message):
         raise AssertionError('invalid state accepted')
 
 
+def test_intake(cfg,tmp):
+    c=copy.deepcopy(cfg); c['model']['vocab']=280; c['training']['data_context']=16
+    recipe=tmp/'recipe.json'; dump(recipe,c); sha=digest(recipe)
+    checked=Path(__file__).resolve().parents[1]/'examples/grounded-native-3b-reviewed-inputs.draft.json'
+    assert read(checked)==draft(cfg,digest(DEFAULT))
+    d=draft(c,sha)
+    rejects(lambda:validate_review(c,sha,d),'absent, draft, or not approved')
+    d.update(status='approved',review_reference='synthetic software fixture only')
+    def save(path, text):
+        f=tmp/path; f.parent.mkdir(parents=True,exist_ok=True); f.write_text(text)
+        return fact(f,tmp)
+    for s in c['sources']:
+        name=s['id']; shard=save(f'sources/{name}/sample.txt',f'{name} café training words and facts\n'*90)
+        d['sources'][name]=[shard]; d['tokenizer_sample_from'][name]=[shard['path']]
+    d['validation_raw']=save('holdout/prose.txt','Isolated fixture prose outside tokenizer fitting.\n')
+    d['audits']={key:save(f'audit/{key}.txt',f'{key} synthetic fixture receipt\n') for key in REVIEW_AUDITS}
+    bad=copy.deepcopy(d); bad['tokenizer_sample_from']['practical']=[d['validation_raw']['path']]
+    rejects(lambda:validate_review(c,sha,bad),'train shards of its own bucket')
+    bad=copy.deepcopy(d); bad['validation_raw']['sha256']=d['sources']['practical'][0]['sha256']
+    rejects(lambda:validate_review(c,sha,bad),'duplicate, empty, or unhashed')
+    seen=[]
+    @contextmanager
+    def take(entry):
+        path=entry['path']; seen.append(path)
+        if path.startswith('holdout/'):
+            assert (tmp/'derived/tokenizer.ethtok').exists() and not (tmp/'derived/fit.txt').exists()
+        yield tmp/path
+    result=compile_intake(c,sha,d,tmp,ROOT/'build/ethiel',take,{'source_revision':'f'*40},sample_bytes=2048)
+    assert seen==[d['sources'][s['id']][0]['path'] for s in c['sources']]+[d['validation_raw']['path']]
+    assert result['sources']==d['sources'] and result['validation']['targets']>0
+    assert read(tmp/result['audits']['tokenizer_training_split']['path'])['validation_read_only_after_fit']
+
+
 def test_runtime(recipe,tmp,transport,tok,entries,binary):
     c=Pass(recipe)
     inputs=tmp/'inputs'; inputs.mkdir(); (inputs/TOK).write_bytes(tok.read_bytes())
@@ -166,4 +200,6 @@ if __name__=='__main__':
     cfg=read(DEFAULT); test_plan(cfg)
     with tempfile.TemporaryDirectory() as d:
         test_materialize(cfg,Path(d),runtime='--runtime' in sys.argv)
-    print('Verified all 1,172 rounds and native data-only packing, balance and tamper checks.')
+    with tempfile.TemporaryDirectory() as d:
+        test_intake(cfg,Path(d))
+    print('Verified all 1,172 rounds and reviewed-intake compilation, packing, balance and tamper checks.')

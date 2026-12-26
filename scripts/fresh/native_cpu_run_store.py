@@ -57,7 +57,9 @@ def main(a):
     head=revision(api.model_info(REPO,token=token).sha)
     if a.mode=='probe':
         found=api.file_exists(REPO,f'{PREFIX}/intake/intake.json',revision=head,token=token)
-        report={'intake_present':found,'production_training_started':False,'approved_manifest_header':False}
+        review_present=api.file_exists(REPO,f'{PREFIX}/intake/reviewed-inputs.json',revision=head,token=token)
+        report={'intake_present':found,'reviewed_inventory_present':review_present,
+                'production_training_started':False,'approved_manifest_header':False}
         if found:
             path=remote(f'{PREFIX}/intake/intake.json',head,token)
             require(path.stat().st_size<=16*1024*1024,'intake manifest exceeds size limit')
@@ -103,8 +105,14 @@ def main(a):
             key=Path(td)/key_name
             with open(os.devnull,'wb') as sink:
                 subprocess.run(['age-keygen','-o',key],check=True,stdout=sink,stderr=sink)
+            capacity_draft=Path(td)/'capacity.draft.json'
+            fields=('runner_hours','round_queue_slots','private_storage_bytes','actions_artifact_storage_bytes')
+            dump(capacity_draft,{'schema':'ethiel.grounded-native-capacity.v1','status':'draft',
+                 'repository':'nexuss0781/Ethiel','runner':'ubuntu-24.04','binding':b,'github_usage_confirmed':False,
+                 'approval_reference':None,**dict.fromkeys(fields),
+                 'planning_minimums':{k:c.runtime['minimum_'+k] for k in fields}})
             rev=publish(api,token,prefix,head,{STATE:a.path/STATE,'initial.ethckpt':a.path/CKPT,
-                                             'initial.json':a.path/STATE,key_name:key})
+                                             'initial.json':a.path/STATE,key_name:key,'capacity.draft.json':capacity_draft})
         print(f'Random initialization saved and verified at {rev}. No optimizer ran.')
         return
     # Only gate reads a moving ref; every owner pins the resulting exact parent.

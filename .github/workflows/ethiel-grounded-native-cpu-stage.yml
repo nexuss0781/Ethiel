@@ -4,6 +4,26 @@ on:
     paths:
       - '.github/workflows/ethiel-grounded-native-cpu-stage.yml'
       - 'scripts/fresh/native_cpu_run_store.py'
+  workflow_call:
+    secrets:
+      HF_TOKEN:
+        required: true
+    inputs:
+      pass_id:
+        required: true
+        type: string
+      pack_run:
+        required: true
+        type: string
+      pack_revision:
+        required: true
+        type: string
+      lock_sha:
+        required: true
+        type: string
+      index_sha:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       pass_id:
@@ -53,7 +73,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe --path intake-probe.json
-          jq -r '"status=" + (if .approved_manifest_header then "candidate" elif .intake_present then "unapproved" else "absent" end)' intake-probe.json >> "$GITHUB_OUTPUT"
+          jq -r '"status=" + (if .approved_manifest_header then "candidate" elif .intake_present then "unapproved" elif .reviewed_inventory_present then "reviewed-only" else "absent" end)' intake-probe.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: grounded-intake-probe
@@ -61,13 +81,21 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   intake-absent:
-    name: Private intake manifest absent
+    name: Both reviewed inputs and compiled intake absent
     if: needs.probe.outputs.status == 'absent'
     needs: probe
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - run: echo 'No intake manifest at the required private path. Packing and model initialization are blocked.'
+      - run: echo 'Neither reviewed inputs nor compiled intake exists at the required private paths.'
+  reviewed-only:
+    name: Reviewed inventory exists (intake not yet compiled)
+    if: needs.probe.outputs.status == 'reviewed-only'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The reviewed-inventory path exists. Its approval and files must be verified by the preparation workflow.'
   intake-unapproved:
     name: Private intake manifest present but not approved for this recipe
     if: needs.probe.outputs.status == 'unapproved'

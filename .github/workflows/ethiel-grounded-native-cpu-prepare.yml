@@ -8,6 +8,7 @@ on:
       - 'scripts/fresh/native_cpu*.py'
       - 'configs/ethiel-grounded-135m-native-runtime.json'
       - 'tests/grounded_native_cpu.py'
+      - 'examples/grounded-native-3b-reviewed-inputs.draft.json'
 permissions:
   contents: read
 jobs:
@@ -22,7 +23,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq age
           make -j2
-      - name: Validate exact source quotas, native bytes and disjoint owner windows on a synthetic software fixture only
+      - name: Verify reviewed intake, native data and exact owner windows with a software fixture
         run: python3 -B tests/grounded_native_cpu.py --runtime
       - name: Produce the public metadata-only 3B round plan
         run: python3 -B scripts/fresh/native_cpu.py plan --out audited/cpu-3b-plan.json
