@@ -40,4 +40,19 @@ jobs:
       - run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
       - run: pip install numpy==1.26.4 safetensors==0.5.3
       - name: Validate two synchronized ranks and native readback on a generated software fixture
-        run: python -B tests/grounded_campaign.py --ddp
+        run: |
+          set -o pipefail
+          python -B tests/grounded_campaign.py --ddp 2>&1 | tee "$RUNNER_TEMP/grounded-ddp.log"
+      - name: Attach synthetic fixture diagnostic on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/grounded-ddp.log" ]]; then
+            python - "$RUNNER_TEMP/grounded-ddp.log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          for line in [s for s in Path(sys.argv[1]).read_text().splitlines()
+                       if re.search(r'(?:[\w.]+(?:Error|Exception):|error:)', s)][-15:]:
+              print('::error::'+line[:900].replace('%','%25'))
+          PY
+          fi
