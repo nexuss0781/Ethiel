@@ -84,7 +84,7 @@ def fixture(tmp, with_ddp):
         return
     dump(run/'launch.json',{'recipe_sha256':digest(recipe),'lock_sha256':lock_sha,'code_revision':'synthetic-fixture'})
     env={**os.environ,'OMP_NUM_THREADS':'1','PYTHONDONTWRITEBYTECODE':'1'}
-    job=[sys.executable,'-m','torch.distributed.run','--standalone','--nproc-per-node=2',str(ROOT/'scripts/fresh/train.py'),
+    job=[sys.executable,'-m','torch.distributed.run','--standalone','--nproc-per-node=2','--',str(ROOT/'scripts/fresh/train.py'),
          '--device','cpu','--root',str(data),'--run',str(run),'--recipe',str(recipe),'--lock-sha256',lock_sha]
     for r in (1,1,2):
         subprocess.run([*job,'--round',str(r)],check=True,env=env,timeout=150)

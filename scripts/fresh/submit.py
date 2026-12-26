@@ -134,7 +134,7 @@ def main():
             subprocess.run(['tar','-x','-C',str(frozen)],input=archive,check=True)
             frozen_recipe=frozen/a.recipe.relative_to(ROOT)
             base=[exe,'-m','torch.distributed.run','--standalone','--max-restarts=3',
-                  f'--nproc-per-node={cfg["training"]["ranks"]}',str(frozen/'scripts/fresh/train.py'),
+                  f'--nproc-per-node={cfg["training"]["ranks"]}','--',str(frozen/'scripts/fresh/train.py'),
                   '--recipe',frozen_recipe,'--root',a.root,'--run',a.run,'--lock-sha256',a.lock_sha256]
             for w in p['rounds']:
                 link=[f'--dependency=afterok:{jobs[-1]}'] if jobs else ['--hold']
