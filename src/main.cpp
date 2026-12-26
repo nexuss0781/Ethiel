@@ -223,10 +223,21 @@ static void base_bench(Fields& f,const Tokenizer& tok) {
             check(full_text.starts_with(context_text),"continuation does not follow its prefix");
             auto prefix=tok.encode(context_text), seq=tok.encode(full_text);
             size_t cut=0; while(cut<prefix.size() && cut<seq.size() && prefix[cut]==seq[cut]) ++cut;
+            // Native BPE can merge an entire short prompt into the first
+            // continuation token. With no preceding token, that token has no
+            // raw next-token log probability. Preserve the text and score a
+            // boundary-constrained encoding instead, without inserting BOS.
+            bool split=cut==0 || cut==seq.size();
+            if(split) {
+                check(!prefix.empty() && full_text.size()>context_text.size(),"empty benchmark prefix or continuation");
+                auto tail=tok.encode(full_text.substr(context_text.size()));
+                cut=prefix.size(); seq=std::move(prefix);
+                seq.insert(seq.end(),tail.begin(),tail.end());
+            }
             check(cut>0 && cut<seq.size() && seq.size()<=context,"invalid scoring boundary or context overflow");
             Sample sample{std::move(seq),{}}; sample.mask.resize(sample.tokens.size());
             std::fill(sample.mask.begin()+cut,sample.mask.end(),1);
-            std::cout<<"score "<<std::setprecision(17)<<-model.loss(sample,false)<<'\n'<<std::flush;
+            std::cout<<(split?"score-split ":"score ")<<std::setprecision(17)<<-model.loss(sample,false)<<'\n'<<std::flush;
         } else if(a[0]=="G") {
             check(a.size()>=3 && a.size()<=10,"invalid generation request");
             U cap=number(a[1]); auto seq=tok.encode(unhex(a[2]));

@@ -8,10 +8,11 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: ethiel-135m-10m-selective-recovery
+  group: ethiel-135m-10m-boundary-recovery
   cancel-in-progress: false
 env:
   SOURCE_RUN: '51946746269'
+  PRIOR_REPAIR: '51963778298'
 jobs:
   plan-early:
     name: Plan missing shards (early)
@@ -71,8 +72,23 @@ jobs:
           done
           [[ $ready == true ]]
           gh api "$root/artifacts?per_page=100" > original-artifacts.json
+      - name: Preserve score artifacts from the preceding repair attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_REPAIR"
+          ready=false
+          for (( poll=0; poll<140; poll++ )); do
+            if ! info=$(gh api "$root"); then sleep 60; continue; fi
+            jq -e '.head_branch=="arena/ed62402a-ethiel" and .path==".github/workflows/ethiel-135m-base-recovery.yml" and .head_sha=="b2ff9a4941b9b1221b8939b56bdcd5aabc4e326c"' <<< "$info" >/dev/null
+            if [[ $(jq -r '.status' <<< "$info") == completed ]]; then ready=true; break; fi
+            sleep 60
+          done
+          [[ $ready == true ]]
+          gh api "$root/artifacts?per_page=100" > prior-repairs.json
       - id: matrix
-        run: python -B scripts/eval/plan_native_recovery.py original-artifacts.json >> "$GITHUB_OUTPUT"
+        run: python -B scripts/eval/plan_native_recovery.py original-artifacts.json --repaired-list prior-repairs.json >> "$GITHUB_OUTPUT"
   early:
     needs: plan-early
     if: needs.plan-early.outputs.needed == 'true'
@@ -123,19 +139,24 @@ jobs:
           pattern: pilot-*
           path: parts
       - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRIOR_REPAIR }}
+          pattern: '{pilot,repair}-*'
+          path: prior-repairs
+      - uses: actions/download-artifact@v4
         if: needs.early.result == 'success' || needs.late.result == 'success'
         with:
           path: repairs
       - name: Verify deduplicated, complete row and checkpoint identity
         run: |
           set -euo pipefail
-          if [[ -d repairs ]]; then
-            for shard in repairs/*; do
+          shopt -s nullglob
+          for shard in prior-repairs/* repairs/*; do
               [[ -d "$shard" && ${shard##*/} =~ ^(repair|pilot)-[a-z0-9_]+-[0-9]+(-[0-9]+)?$ ]]
               [[ ! -e "parts/${shard##*/}" ]]
               mv "$shard" parts/
-            done
-          fi
+          done
           python3 -B scripts/eval/native_pilot.py join --parts parts --out qualified
           cat qualified/scorecard.md >> "$GITHUB_STEP_SUMMARY"
           while IFS= read -r line; do printf '::notice::%s\n' "${line//%/%25}"; done < qualified/scorecard.md

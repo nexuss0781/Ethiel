@@ -81,6 +81,7 @@ def fetch(out, prose):
 
 class Native:
     def __init__(self, argv):
+        self.split_boundaries = 0
         env = {k:v for k,v in os.environ.items() if k not in {'HF_TOKEN','GH_TOKEN','GITHUB_TOKEN','HUGGING_FACE_HUB_TOKEN'}}
         self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='ascii', env=env)
         check(self.p.stdout.readline().rstrip('\n') == 'ready ethiel-raw-v1', 'native checkpoint did not start')
@@ -102,6 +103,9 @@ class Native:
         self.p.stdin.write('\t'.join([kind,*fields])+'\n')
         self.p.stdin.flush()
         head,sep,tail = self.p.stdout.readline().rstrip('\n').partition(' ')
+        if expected=='score' and head=='score-split':
+            self.split_boundaries += 1
+            head = 'score'
         check(head==expected and sep, 'bad native benchmark response')
         return tail
 
@@ -168,7 +172,8 @@ def cell(a):
         failed = False
     finally:
         native.close(failed)
-    payload = {'protocol':r.PROTOCOL['id'],'checkpoint':pin,'task':task,'index':a.index,'coverage':coverage,'result':report}
+    payload = {'protocol':r.PROTOCOL['id'],'checkpoint':pin,'task':task,'index':a.index,'coverage':coverage,'result':report,
+               'boundary_splits':native.split_boundaries}
     if a.sub_count > 1:
         payload['subdivision'] = {'index':a.sub_index,'count':a.sub_count}
     dump(a.out,payload)
@@ -217,7 +222,8 @@ def recovered(root, task, idx, pin):
             restored[c]['demonstration_ids'].update(d['demonstration_ids'])
             start,end = bounds(n,idx,SHARDS[task])
             coverage[c] = {'start':start,'end':end,'total':n}
-    return {**first,'coverage':coverage,'result':{'details':restored}}
+    return {**first,'coverage':coverage,'result':{'details':restored},
+            'boundary_splits':sum(p.get('boundary_splits',0) for p in parts)}
 
 
 def join(root,out):
@@ -234,9 +240,11 @@ def join(root,out):
     for task in r.CONFIG['base_suite']:
         spec=r.CONFIG['tasks'][task]
         counts={c:0 for c in spec['configs']}
+        splits=0
         totals={c:0 for c in spec['configs']}
         for idx in range(SHARDS[task]):
             p=recovered(root,task,idx,pin)
+            splits+=p.get('boundary_splits',0)
             check(p['checkpoint']==pin and p['task']==task and p['index']==idx and p['protocol']==r.PROTOCOL['id'] and
                   set(p['coverage'])==set(spec['configs']) and set(p['result']['details'])==set(spec['configs']), 'wrong benchmark shard')
             for c in spec['configs']:
@@ -251,7 +259,7 @@ def join(root,out):
                 totals[c]=n
                 counts[c]+=sum(results)
         scores={c:{'n':totals[c],'score':100*counts[c]/totals[c]} for c in spec['configs']}
-        rows[task]={'configs':scores,'score':mean(v['score'] for v in scores.values()),'reference':comparator[task]}
+        rows[task]={'configs':scores,'score':mean(v['score'] for v in scores.values()),'reference':comparator[task],'boundary_splits':splits}
     a=mean(rows[k]['score'] for k in GATE); b=mean(comparator[k] for k in GATE); gap=a-b
     eligible=gap>=-2
     dump(out/'result.json',{'checkpoint':pin,'protocol':r.PROTOCOL['id'],'prose':prose_result['scores'],'benchmarks':rows,
@@ -262,6 +270,9 @@ def join(root,out):
         md.append(f'| {task} | {v["score"]:.3f}% | {v["reference"]:.3f}% | {sum(c["n"] for c in v["configs"].values()):,} |')
     for cfg, row in rows['arc']['configs'].items():
         md.append(f'| ↳ {cfg} | {row["score"]:.3f}% | — | {row["n"]:,} |')
+    n_splits=sum(v['boundary_splits'] for v in rows.values())
+    if n_splits:
+        md.extend(['',f'Native byte-BPE needed boundary-constrained tokenization for **{n_splits}** continuation scores: the joint encoding left no scoreable prefix or suffix. The original text, character normalization, and raw (no BOS) inference were preserved.'])
     p=prose_result['scores'];md.extend(['',f'Fixed held-out prose NLL: **{p["round1"]["nll"]} → {p["final"]["nll"]}** (Round 1 to 10M, {p["final"]["records"]} records / {int(p["final"]["targets"]):,} targets).','',
          f'**Base promotion gate:** mean {a:.3f}% vs {b:.3f}% ({gap:+.3f} pp), **{"pass" if eligible else "not met"}**. The required gap is at most 2 pp. No additional training or SFT was run.','',
          'ARC is the arithmetic mean of ARC-Easy and ARC-Challenge; the JSON report contains both sub-scores. The sealed final suite was not accessed.'])

@@ -36,6 +36,12 @@ awk 'NR==1 && $0!="ready ethiel-raw-v1" {exit 1}
      NR==2 && ($1!="score" || !($2<0)) {exit 1}
      NR==3 && $1!="text" {exit 1}
      END {if(NR!=3)exit 1}' "$d/native-bench"
+# A merge of the entire prefix into the continuation must not drop the row.
+printf 'ab\nab\nab\n' > "$d/boundary-corpus"
+"$b" tokenizer --input "$d/boundary-corpus" --out "$d/boundary.ethtok" --vocab 264
+"$b" init --tokenizer "$d/boundary.ethtok" --config configs/tiny-pretrain.conf --out "$d/boundary.ethckpt"
+printf 'S\t61\t6162\n' | "$b" base-bench --tokenizer "$d/boundary.ethtok" --checkpoint "$d/boundary.ethckpt" |
+    awk 'NR==2 && $1=="score-split" && $2<0 {ok=1} END {exit !ok}'
 "$b" pretrain "${p[@]}" "${v[@]}" --config configs/tiny-pretrain.conf --until 11 --out "$d/partial.ethckpt"
 "$b" resume "${p[@]}" "${v[@]}" --from "$d/partial.ethckpt" --out "$d/resume.ethckpt"
 cmp "$d/pre.ethckpt" "$d/resume.ethckpt"
