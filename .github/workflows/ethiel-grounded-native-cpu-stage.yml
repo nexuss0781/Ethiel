@@ -1,0 +1,137 @@
+name: Ethiel Grounded 3B — private intake check and random initialization
+on:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-native-cpu-stage.yml'
+      - 'scripts/fresh/native_cpu_run_store.py'
+  workflow_call:
+    secrets:
+      HF_TOKEN:
+        required: true
+    inputs:
+      pass_id:
+        required: true
+        type: string
+      pack_run:
+        required: true
+        type: string
+      pack_revision:
+        required: true
+        type: string
+      lock_sha:
+        required: true
+        type: string
+      index_sha:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      pass_id:
+        description: Fresh pass identifier (leave all blank for the read-only intake check)
+        type: string
+      pack_run:
+        description: GitHub private pack run ID from its receipt
+        type: string
+      pack_revision:
+        description: Immutable private Hub revision from the pack receipt
+        type: string
+      lock_sha:
+        description: Exact corpus lock SHA-256
+        type: string
+      index_sha:
+        description: Exact bundle index SHA-256
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ inputs.pass_id != '' && 'ethiel-grounded-native-3b' || 'ethiel-grounded-native-intake-probe' }}
+  cancel-in-progress: false
+env:
+  PASS_ID: ${{ inputs.pass_id }}
+  PACK_RUN: ${{ inputs.pack_run }}
+  PACK_REVISION: ${{ inputs.pack_revision }}
+  LOCK_SHA: ${{ inputs.lock_sha }}
+  INDEX_SHA: ${{ inputs.index_sha }}
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+jobs:
+  probe:
+    if: github.repository == 'nexuss0781/Ethiel' && inputs.pass_id == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      status: ${{ steps.probe.outputs.status }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/campaign"
+          "$RUNNER_TEMP/campaign/bin/pip" install -q huggingface-hub==0.36.0
+      - id: probe
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py probe --path intake-probe.json
+          jq -r '"status=" + (if .approved_manifest_header then "candidate" elif .intake_present then "unapproved" elif .reviewed_inventory_present then "reviewed-only" else "absent" end)' intake-probe.json >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grounded-intake-probe
+          path: intake-probe.json
+          if-no-files-found: error
+          retention-days: 2
+  intake-absent:
+    name: Both reviewed inputs and compiled intake absent
+    if: needs.probe.outputs.status == 'absent'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'Neither reviewed inputs nor compiled intake exists at the required private paths.'
+  reviewed-only:
+    name: Reviewed inventory exists (intake not yet compiled)
+    if: needs.probe.outputs.status == 'reviewed-only'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The reviewed-inventory path exists. Its approval and files must be verified by the preparation workflow.'
+  intake-unapproved:
+    name: Private intake manifest present but not approved for this recipe
+    if: needs.probe.outputs.status == 'unapproved'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'The private manifest is not marked approved for the exact 3B recipe.'
+  intake-candidate:
+    name: Private intake candidate present (not yet packed)
+    if: needs.probe.outputs.status == 'candidate'
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: echo 'An intake candidate is available. Verify audits and pack before initialization.'
+  initialize:
+    if: github.repository == 'nexuss0781/Ethiel' && github.event_name == 'workflow_dispatch' && inputs.pass_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ethiel-matrix-tools
+      - run: bash scripts/ci/ethiel-grounded-native-offline.sh build
+      - name: Verify pinned corpus and transport; do not use prior checkpoints
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py stage --path inputs \
+              --pass-id "$PASS_ID" --pack-run "$PACK_RUN" --pack-revision "$PACK_REVISION" --lock-sha "$LOCK_SHA" --index-sha "$INDEX_SHA"
+      - run: bash scripts/ci/ethiel-grounded-native-offline.sh init
+      - name: Archive and independently verify random weights
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/campaign/bin/python" -B scripts/fresh/native_cpu_run_store.py publish-init \
+              --pass-id "$PASS_ID" --inputs inputs --path offline-output/init

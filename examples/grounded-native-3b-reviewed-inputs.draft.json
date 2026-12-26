@@ -1,0 +1,38 @@
+{
+  "audits": {
+    "benchmark_exclusion": null,
+    "deduplication": null,
+    "holdout_isolation": null,
+    "human_review": null,
+    "rights": null
+  },
+  "recipe_sha256": "1319e9f92fc7a4a3f3f91e013473315433303dd2d544232ed7dd7ef2c4676bdb",
+  "review_reference": null,
+  "schema": "ethiel.grounded-reviewed-inputs.v1",
+  "sources": {
+    "manuals": [],
+    "narrative": [],
+    "practical": [],
+    "quantitative": [],
+    "reference": [],
+    "workbench": []
+  },
+  "status": "draft",
+  "target_floors": {
+    "manuals": 60000000,
+    "narrative": 360000000,
+    "practical": 1350000000,
+    "quantitative": 480000000,
+    "reference": 720000000,
+    "workbench": 30000000
+  },
+  "tokenizer_sample_from": {
+    "manuals": [],
+    "narrative": [],
+    "practical": [],
+    "quantitative": [],
+    "reference": [],
+    "workbench": []
+  },
+  "validation_raw": null
+}

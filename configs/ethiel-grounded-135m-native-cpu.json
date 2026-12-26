@@ -1,0 +1,88 @@
+{
+  "schema": "ethiel.grounded-native-cpu.v1",
+  "comparator": {
+    "repo": "HuggingFaceTB/SmolLM-135M",
+    "revision": "1d461723eec654e65efdc40cf49301c89c0c92f4",
+    "training_use": false
+  },
+  "model": {
+    "parameters": 134515008,
+    "context": 2048,
+    "vocab": 49152,
+    "dim": 576,
+    "layers": 30,
+    "heads": 9,
+    "kv_heads": 3,
+    "hidden": 1536,
+    "theta": 100000,
+    "eps": 1e-05,
+    "init_std": 0.041666666666666664
+  },
+  "training": {
+    "initialization": "random",
+    "backend": "native-cpp-tensor-owner",
+    "target_tokens": 3000000000,
+    "targets_per_record": 250,
+    "data_context": 256,
+    "owners": 20,
+    "records_per_owner_round": 512,
+    "threads_per_owner": 2,
+    "seed": 42
+  },
+  "excluded_input_families": [
+    "prior-ethiel",
+    "target-weights-tokenizer-outputs",
+    "fineweb-edu",
+    "cosmopedia",
+    "python-edu",
+    "dclm-edu",
+    "stack-edu",
+    "finemath",
+    "benchmark-or-mirror",
+    "sft-or-sealed"
+  ],
+  "sources": [
+    {
+      "id": "practical",
+      "share": 45,
+      "unique_floor": 1350000000,
+      "max_exposures": 1,
+      "origin": "raw WARC and permissioned publisher feeds; everyday scenarios and practical explanations"
+    },
+    {
+      "id": "reference",
+      "share": 24,
+      "unique_floor": 720000000,
+      "max_exposures": 1,
+      "origin": "raw WARC, reviewed GovInfo and open titles; factual and civic knowledge"
+    },
+    {
+      "id": "quantitative",
+      "share": 16,
+      "unique_floor": 480000000,
+      "max_exposures": 1,
+      "origin": "approved human-authored worked science and numeracy"
+    },
+    {
+      "id": "narrative",
+      "share": 12,
+      "unique_floor": 360000000,
+      "max_exposures": 1,
+      "origin": "approved long-form articles, licensed transcripts, and reviewed editions"
+    },
+    {
+      "id": "manuals",
+      "share": 2,
+      "unique_floor": 60000000,
+      "max_exposures": 1,
+      "origin": "explicitly licensed project manuals and explanatory snippets"
+    },
+    {
+      "id": "workbench",
+      "share": 1,
+      "unique_floor": 30000000,
+      "max_exposures": 1,
+      "origin": "original independently checked program-generated prose with no target or benchmark inputs"
+    }
+  ]
+}

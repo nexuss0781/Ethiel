@@ -37,5 +37,6 @@ public:
 };
 void shard_dataset(const std::string& source,const std::string& out,const Tokenizer&,U count);
 void verify_shards(const std::string& source,const std::string& dir,const Tokenizer&,U count,uint64_t max_target_gap,std::ostream&);
+void import_packed(const std::string& source,const std::string& out,const Tokenizer&,U width,U context);
 void prepare(const std::string& source,const std::string& out,const Tokenizer&,Phase,U context);
 }
