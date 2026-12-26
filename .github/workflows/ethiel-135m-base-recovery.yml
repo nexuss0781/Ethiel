@@ -1,0 +1,39 @@
+name: Diagnose and resume the native 10M qualification
+on:
+  push:
+    branches: ['arena/ed62402a-ethiel']
+    paths: ['.github/workflows/ethiel-135m-base-recovery.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-135m-10m-selective-recovery
+  cancel-in-progress: false
+jobs:
+  diagnostics:
+    name: Read sanitized failure categories from the original run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
+          for id in 160609371526 160609373627 160609373776; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$RUNNER_TEMP/job.log" 2>/dev/null; then
+              python3 - "$id" "$RUNNER_TEMP/job.log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          text=Path(sys.argv[2]).read_text(errors='replace')
+          categories=[s for s in text.splitlines() if re.search(r'\b(?:[\w.]+(?:Error|Exception): |error: |Private checkpoint custody failed)', s)]
+          for line in categories[-8:]:
+              line=re.sub(r'https?://[^\s<>\"\']+', '<redacted-url>', line)
+              line=re.sub(r'\bhf_[A-Za-z0-9]+\b', '<redacted-token>', line)
+              print(f'::notice::{sys.argv[1]} {line[:600].replace("%", "%25")}')
+          PY
+            else
+              echo "::warning::Failed job $id log could not be read."
+            fi
+          done
