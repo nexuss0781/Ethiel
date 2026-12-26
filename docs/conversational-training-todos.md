@@ -15,7 +15,7 @@
 4. [ ] **Fine-tune in two bounded stages.** Run the **500K assistant-target pilot**. Require **8/8 seen fact-flip pairs** correct with clean end-of-turn at two consecutive checks; check held-out answers and prose retention. Only then use the full **3M unique assistant-target** mixture, capped at **6M consumed targets**. Select the checkpoint on development behavior, not training loss or the sealed suite.
 5. [ ] **Run the final evaluation and decide once.** Report all **eight instruction benchmarks**, including the **+3 percentage-point target** on IFEval prompt-level strict accuracy versus the same-protocol SmolLM2-135M-Instruct rerun. On the sealed suite require **≥80%** of 100 fact-flip pairs, **≥80%** of 50 unanswerable cases, and **≥75%** of 100 whole multi-turn dialogues using generated history. Require prose NLL to rise by **no more than 0.15 nats/token** versus Ethiel's own base. Claim a conversation win only with **≥5 points** on the equal-weight composite and a paired confidence interval above zero. If the gates pass, deliver the native checkpoint, tokenizer, C++ chat instructions, and scorecard. If they fail, report the shortfall and stop without scaling or changing the benchmark.
 
-See the [full training plan](ethiel-conversational-training-plan.md) for architecture and data details.
+See the [full training plan](ethiel-conversational-training-plan.md) for architecture and data details. The [100M capacity estimate](ethiel-135m-100m-cost-estimate.md) uses the measured 20-owner job times and artifact sizes.
 
 ## Archived Stage 1B: three gated steps
 
