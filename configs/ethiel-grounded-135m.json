@@ -1,0 +1,15 @@
+{
+  "schema": "ethiel.grounded-campaign.v1",
+  "comparator": {"repo": "HuggingFaceTB/SmolLM-135M", "revision": "1d461723eec654e65efdc40cf49301c89c0c92f4", "training_use": false},
+  "model": {"parameters": 134515008, "context": 2048, "vocab": 49152, "dim": 576, "layers": 30, "heads": 9, "kv_heads": 3, "hidden": 1536, "theta": 100000, "eps": 0.00001, "init_std": 0.041666666666666664},
+  "training": {"initialization": "random", "seed": 415271, "targets": 1000000000000, "targets_per_row": 2000, "rows_per_step": 400, "ranks": 8, "micro_rows": 2, "rounds": 100, "save_every_steps": 250, "lr": 0.0006, "min_lr": 0.00006, "warmup_steps": 2000, "weight_decay": 0.1, "clip_norm": 1.0, "backend": "synchronized-pytorch-ddp"},
+  "excluded_input_families": ["prior-ethiel", "target-weights-tokenizer-outputs", "fineweb-edu", "cosmopedia", "python-edu", "dclm-edu", "stack-edu", "finemath", "benchmark-or-mirror", "sft-or-sealed"],
+  "sources": [
+    {"id": "practical", "share": 45, "unique_floor": 260000000000, "max_exposures": 2, "origin": "raw WARC and permissioned publisher feeds; everyday scenarios and practical explanations"},
+    {"id": "reference", "share": 24, "unique_floor": 150000000000, "max_exposures": 2, "origin": "raw WARC, reviewed GovInfo and open titles; factual and civic knowledge"},
+    {"id": "quantitative", "share": 16, "unique_floor": 90000000000, "max_exposures": 2, "origin": "approved human-authored worked science and numeracy"},
+    {"id": "narrative", "share": 12, "unique_floor": 75000000000, "max_exposures": 2, "origin": "approved long-form articles, licensed transcripts, and reviewed editions"},
+    {"id": "manuals", "share": 2, "unique_floor": 17000000000, "max_exposures": 2, "origin": "explicitly licensed project manuals and explanatory snippets"},
+    {"id": "workbench", "share": 1, "unique_floor": 8000000000, "max_exposures": 1, "origin": "original independently checked program-generated prose with no target or benchmark inputs"}
+  ]
+}

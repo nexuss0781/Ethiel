@@ -1,0 +1,43 @@
+name: Ethiel Grounded — plan and integration checks only
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-readiness.yml'
+      - 'configs/ethiel-grounded-135m.json'
+      - 'scripts/fresh/**'
+      - 'tests/grounded_campaign.py'
+      - 'src/main.cpp'
+permissions:
+  contents: read
+jobs:
+  check-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make -j2
+      - run: python3 -B tests/grounded_campaign.py
+      - run: python3 -B scripts/fresh/campaign.py plan --out readiness/campaign-plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grounded-135m-round-and-rank-plan
+          path: readiness/campaign-plan.json
+          if-no-files-found: error
+  verify-optimizer-and-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: make -j2
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+      - run: pip install numpy==1.26.4 safetensors==0.5.3
+      - name: Validate two synchronized ranks and native readback on a generated software fixture
+        run: python -B tests/grounded_campaign.py --ddp
