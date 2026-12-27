@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Independently count and sample staged candidates without approving or publishing an intake."""
+import argparse
+from collections import defaultdict, Counter
+import heapq
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from tempfile import TemporaryDirectory
+
+from campaign import ROOT, digest, dump, read, require
+from native_cpu import DEFAULT
+from native_cpu_bulk_candidates import SPEC, exclude_index, overlap, stamp, words
+from native_cpu_run_store import publish
+from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
+
+INPUT=ROOT/'configs/ethiel-grounded-candidate-audit-inputs.json'
+
+
+def manifest(prefix,rev,token,schema):
+    path=remote(f'{prefix}/candidate.json',rev,token)
+    require(path.stat().st_size<=16*1024*1024,'candidate metadata over limit')
+    d=read(path)
+    require(d['schema']==schema and d['status']=='candidate-not-approved' and d['recipe_sha256']==digest(DEFAULT),
+            'candidate manifest is not bound to the active recipe')
+    return d
+
+
+def inventory(pins, rev, token, public_sha):
+    require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
+    for key in ('github_tranche_run','bulk_tranche_run','workbench_tranche_run'):
+        require(re.fullmatch('[1-9][0-9]*',pins[key]),'bad source run pin')
+    root=f'{PREFIX}/candidate-tranches'
+    base=f'{root}/gh-{pins["bulk_tranche_run"]}/bulk'
+    for source,spec in read(SPEC)['sources'].items():
+        prefix=f'{base}/{source}'
+        d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
+        require(d['source_id']==source and d['source']==spec and d['exclusion_sha256']==public_sha,'incorrect bulk source identity')
+        for key,split in (('evaluation-candidate.txt','holdout'),('documents.txt','train')):
+            [*choice]=[x for x in d['files'] if x['path']==f'sources/{spec["bucket"]}/{source}/{key}']
+            require(len(choice)<=1,'duplicate source path')
+            if choice:
+                yield prefix,choice[0],spec['bucket'],split,True
+    small=f'{root}/gh-{pins["github_tranche_run"]}'
+    d=manifest(small,rev,token,'ethiel.grounded-candidate-tranche.v1')
+    for item in d['entries']:
+        yield small,item['data'],item['bucket'],'train',False
+    workbench=f'{root}/gh-{pins["workbench_tranche_run"]}/workbench'
+    d=manifest(workbench,rev,token,'ethiel.grounded-workbench-tranche.v1')
+    [text]=[e for e in d['files'] if e['path']=='workbench/documents.txt']
+    yield workbench,text,'workbench','train',False
+
+
+def bounded_lines(path):
+    with path.open('rb') as f:
+        line=0
+        while raw:=f.readline(1024*1024+2):
+            line+=1
+            require(len(raw)<=1024*1024+1 and raw.endswith(b'\n'),'wrong candidate text framing')
+            yield line,raw,raw.decode('utf-8').rstrip('\n')
+
+
+def scan(db,root,stream,rev,token,exclude,floors):
+    db.execute('CREATE TABLE hashes (digest BLOB PRIMARY KEY) WITHOUT ROWID')
+    counts=defaultdict(Counter); review=defaultdict(list)
+    limit=500
+    # A duplicate holdout wins over a train occurrence, regardless of source order.
+    stream=sorted(stream,key=lambda item:item[3]!='holdout')
+    for prefix,entry,bucket,split,already_screened in stream:
+        require(bucket in floors,'unknown original source bucket')
+        c=counts[bucket]
+        with transient_remote(root,prefix,entry,rev,token) as path:
+            for line,raw,text in bounded_lines(path):
+                tokens=words(text)
+                if not tokens:
+                    c['empty']+=1; continue
+                mark=stamp('doc',' '.join(tokens))
+                if not already_screened and overlap(tokens,exclude):
+                    c['public_overlap']+=1; continue
+                if not db.execute('INSERT OR IGNORE INTO hashes VALUES (?)',(mark,)).rowcount:
+                    c['duplicates']+=1; continue
+                c[f'{split}_bytes']+=len(raw); c[f'{split}_records']+=1
+                if split=='train':
+                    priority=-int.from_bytes(stamp('review',mark.hex()),'big')
+                    item=(priority,mark.hex(),{'private_path':f'{prefix}/{entry["path"]}','line':line,'bucket':bucket,
+                            'sha256':mark.hex(),'excerpt':text[:1400]})
+                    q=review[bucket]
+                    if len(q)<limit:
+                        heapq.heappush(q,item)
+                    elif item[0]>q[0][0]:
+                        heapq.heapreplace(q,item)
+        db.commit()
+    result={}
+    for bucket,floor in floors.items():
+        c=counts[bucket]
+        # Each byte contributes at most one base token; trailing LF is already counted and bounds EOS.
+        result[bucket]={**dict(c),'target_floor':floor,'candidate_target_upper_bound':c['train_bytes'],
+                        'shortfall_at_least':max(0,floor-c['train_bytes']),'review_sample':len(review[bucket])}
+    return result,[item[2] for b in floors for item in sorted(review[b],reverse=True)]
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--exclusions',type=Path,required=True); a=p.parse_args()
+    run=os.getenv('GITHUB_RUN_ID','')
+    require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
+    plan=read(DEFAULT); floors={s['id']:s['unique_floor'] for s in plan['sources']}; pins=read(INPUT)
+    index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
+    api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
+    stream=list(inventory(pins,head,token,index_sha))
+    with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
+        root=Path(tmp)
+        with sqlite3.connect(root/'index.sqlite3') as db:
+            counts,review=scan(db,root,stream,head,token,exclude,floors)
+        review_path=root/'review-queue.jsonl'
+        with review_path.open('w') as out:
+            for item in review:
+                out.write(json.dumps(item,ensure_ascii=False)+'\n')
+        stats=root/'audit.json'
+        dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
+                    'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,
+                    'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
+                    'rights_review_complete':False,'approved_targets':0})
+        saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',head,{'audit.json':stats,'review-queue.jsonl':review_path})
+        for k,v in counts.items():
+            print(f'::notice title={k} candidate audit::{v.get("train_records",0)} unique candidate records, '
+                  f'{v["candidate_target_upper_bound"]} train bytes, at least {v["shortfall_at_least"]} targets short.')
+        print(f'Private candidate audit and sample verified at {saved}; no corpus approved.')
+        with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+            for k,v in counts.items():
+                out.write(f'- **{k}:** {v.get("train_records",0):,} candidate records; '
+                          f'{v["candidate_target_upper_bound"]:,} candidate train bytes; '
+                          f'at least {v["shortfall_at_least"]:,} targets short of the floor.\n')
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except Exception as e:
+        status=getattr(getattr(e,'response',None),'status_code',None)
+        message=str(e) if type(e) is ValueError and '://' not in str(e) else type(e).__name__
+        raise SystemExit(f'Candidate audit stopped: {message}'+(f' (HTTP {status})' if status else '')) from None
