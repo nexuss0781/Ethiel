@@ -42,6 +42,24 @@ def main():
     for book in map(str,range(100)):
         assert split_holdout('libretexts-practical',book)==split_holdout('libretexts',book)
         assert split_holdout('pressbooks-practical',book)==split_holdout('pressbooks',book)
+    prose=('Gardening helps families learn. Choose a sunny place for the bed. Add soil with care. '
+           'Use a ruler to measure the depth. Check that seedlings receive regular light. '*9)
+    row={'id':'12','title':'Raised garden beds','url':'https://en.wikipedia.org/wiki/Raised_bed_gardening','text':prose}
+    assert select('frontier-wiki',row)[3]=='12'
+    assert select('frontier-wiki',{**row,'title':'List of gardens'}) is None
+    row={'id':'abc','text':prose,'metadata':{'url':'example.org/gardening-guide','warc_url':'https://www.example.org/gardening-guide'}}
+    assert select('frontier-web',row)[2].startswith('Unresolved document rights')
+    assert select('frontier-web',{**row,'text':prose+' Republished with permission.'}) is None
+    row={'id':'abcdefghijk','title':'How to start gardening','duration':180,'channel_id':'UC1234567890123456789012',
+         'text':prose*2,'metadata':{'license':'https://creativecommons.org/licenses/by/4.0/',
+                                    'url':'https://www.youtube.com/watch?v=abcdefghijk'}}
+    assert select('frontier-transcript',row)[3]==row['channel_id']
+    row['metadata']['license']='https://creativecommons.org/licenses/by-nc/4.0/'
+    assert select('frontier-transcript',row) is None
+    row={'id':'P1','text':'Worked example with inputs 2 and 8. '+prose,'metadata':{
+         'oa_url':'https://scholar.example.org/10.3333/example','oa_license':'CCBY','s2fieldsofstudy':['Mathematics']}}
+    assert select('frontier-paper',row)[3]=='10.3333/example'
+    assert select('frontier-paper',{**row,'text':prose}) is None
     seen={}
     for wave in CATALOGS:
         for key,cfg in read(CATALOGS[wave])['sources'].items():

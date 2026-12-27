@@ -14,13 +14,15 @@ from urllib.parse import urlsplit
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
+from native_cpu_frontier_rules import select_frontier
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
 SCALE=ROOT/'configs/ethiel-grounded-bulk-scale.json'
 PRACTICAL_WAVE=ROOT/'configs/ethiel-grounded-bulk-practical.json'
 WIKI_WAVE=ROOT/'configs/ethiel-grounded-bulk-wiki.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE}
+FRONTIER=ROOT/'configs/ethiel-grounded-bulk-frontier.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -94,10 +96,12 @@ def select_web(text,md,url,host):
 
 
 def select(kind,row):
-    md=row.get('metadata')
+    md=row.get('metadata',{})
     text=row.get('text'); sid=row.get('id')
     if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
         return None
+    if kind.startswith('frontier-'):
+        return None if '\x00' in text or BENCH.search(text) else select_frontier(kind,row,text,md,sid)
     url=md.get('url'); license=md.get('license'); group=str(sid)
     if not isinstance(url,str) or not url or len(url)>2500 or '\x00' in text or BENCH.search(text):
         return None
@@ -248,6 +252,18 @@ def rows(path,counters):
             yield obj
 
 
+def parquet_rows(path,counters):
+    from pyarrow.parquet import ParquetFile
+    with ParquetFile(path) as dataset:
+        for batch in dataset.iter_batches(batch_size=256,columns=['id','url','title','text']):
+            for row in batch.to_pylist():
+                counters['input_rows']+=1
+                if not isinstance(row.get('text'),str) or len(row['text'])>2_000_000:
+                    counters['oversize_input_rows']+=1
+                else:
+                    yield row
+
+
 def shard_window(files,spec):
     offset=spec.get('offset',0); size=spec['files']
     require(type(offset) is int and 0<=offset and type(size) is int and 1<=size<=32,'invalid source shard window')
@@ -268,10 +284,13 @@ def collect(kind,root,exclusions,catalog=SPEC):
     root.mkdir()
     tree=HfApi().list_repo_tree(repo,path_in_repo=s['directory'] or None,recursive=True,
                                  revision=rev,repo_type='dataset',token=False)
-    files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=768*MIB and
-                  re.search(r'\.jsonl?\.gz$',x.path) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
+    fmt=s.get('format','gzip'); max_file=s.get('max_file_mib',768)
+    require(fmt in ('gzip','parquet') and type(max_file) is int and 1<=max_file<=1024,'invalid input shard envelope')
+    pattern=r'\.parquet$' if fmt=='parquet' else r'\.jsonl?\.gz$'
+    files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=max_file*MIB and
+                  re.search(pattern,x.path) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
     files=shard_window(files,s)
-    require(files,'selected window contains no bounded JSONL gzip sources')
+    require(files,'selected window contains no bounded upstream shards')
     rule=s.get('rule',kind)
     folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
     card=folder/'upstream-card.md'
@@ -290,7 +309,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
                 fetched=digest(local)
                 require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
                 records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
-                for row in rows(local,c):
+                for row in (parquet_rows(local,c) if fmt=='parquet' else rows(local,c)):
                     item=select(rule,row)
                     if item is None:
                         c['source_rule_excluded']+=1
