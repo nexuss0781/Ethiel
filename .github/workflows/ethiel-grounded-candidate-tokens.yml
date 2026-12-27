@@ -1,9 +1,11 @@
 name: Ethiel Grounded — measure candidate token coverage
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-candidate-tokens.yml'
       - 'scripts/fresh/native_cpu_candidate_tokens.py'
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read

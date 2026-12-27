@@ -1,6 +1,7 @@
 name: Ethiel Grounded — audit real candidate corpus
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-candidate-audit.yml'
       - 'configs/ethiel-grounded-candidate-audit-inputs.json'

@@ -1,6 +1,7 @@
 name: Ethiel Grounded — acquire pinned source candidates privately
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-candidate-acquisition.yml'
       - 'configs/ethiel-grounded-candidate-sources.json'
@@ -14,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   acquire:
-    if: github.repository == 'nexuss0781/Ethiel'
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

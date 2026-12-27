@@ -1,6 +1,7 @@
 name: Ethiel Grounded — verify original Workbench candidates
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-workbench-candidates.yml'
       - 'scripts/fresh/native_cpu_workbench.py'
@@ -9,7 +10,7 @@ permissions:
   contents: read
 jobs:
   stage:
-    if: github.repository == 'nexuss0781/Ethiel'
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

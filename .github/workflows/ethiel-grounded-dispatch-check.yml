@@ -1,6 +1,7 @@
 name: Ethiel Grounded — dispatch preparation from approved private intake
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-dispatch-check.yml'
   workflow_dispatch:
@@ -10,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   discover:
-    if: github.repository == 'nexuss0781/Ethiel' && github.ref_type == 'branch'
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]') && github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

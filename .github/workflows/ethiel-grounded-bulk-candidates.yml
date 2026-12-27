@@ -1,6 +1,7 @@
 name: Ethiel Grounded — grow screened candidate corpus
 on:
   push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/ethiel-grounded-bulk-candidates.yml'
       - 'configs/ethiel-grounded-bulk-candidates.json'
