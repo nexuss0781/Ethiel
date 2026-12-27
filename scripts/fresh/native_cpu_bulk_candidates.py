@@ -17,7 +17,8 @@ from native_cpu import DEFAULT
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION}
+SCALE=ROOT/'configs/ethiel-grounded-bulk-scale.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -25,6 +26,14 @@ OPEN_BY=re.compile(r'(?:Creative Commons - Attribution - )?https?://creativecomm
 CC_BY_SA=re.compile(r'(?:Creative Commons - Attribution Share-Alike - )?https?://creativecommons\.org/licenses/by-sa/4\.0/?',re.I)
 WORKED=re.compile(r'\b(?:worked example|example|solution|calculate|equation|step by step)\b',re.I)
 PRACTICAL=re.compile(r'\b(?:budgeting|household|time management|meal plan|planning a trip|gardening|workplace|personal finance|food preparation|an emergency fund|public transportation|job interview)\b',re.I)
+QUANT_TITLE=re.compile(r'\b(?:mathematics|algebra|statistics|probability|calculus|physics|econometrics|geometry|mechanics|numerical|quantitative|engineering|accounting|chemistry)\b',re.I)
+PRACTICAL_TITLE=re.compile(r'\b(?:cookbook|cooking|gardening|horticulture|household|personal finance|career planning|adult education|workplace|community development|urban planning|transportation|literacy|public transit|job skills|home maintenance|environmental education|food preparation|energy efficiency|waste management)\b',re.I)
+ARCHIVE_HOSTS={
+    'globalvoices.org':('https://globalvoices.org/about/global-voices-attribution-policy/','CC BY publisher default; verify original article'),
+    'www.appropedia.org':('https://www.appropedia.org/Appropedia:CC-BY-SA','CC BY-SA publisher default; verify page and imported materials'),
+    'appropedia.org':('https://www.appropedia.org/Appropedia:CC-BY-SA','CC BY-SA publisher default; verify page and imported materials'),
+}
+
 GOV_COLLECTIONS={'GOVPUB','GAOREPORTS','BUDGET','ERP','COMPS','GPO','ECONI','HMAN','GOVMAN','CHRG'}
 BENCH=re.compile(r'(?i)\b(?:hellaswag|winogrande|openbookqa|gsm8k|triviaqa|commonsenseqa|mmlu|ai2 reasoning challenge)\b')
 EMAIL=re.compile(r'(?i)\b[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b')
@@ -62,15 +71,39 @@ def gethost(url):
         return ''
 
 
+def select_web(text,md,url,host):
+    if host not in ARCHIVE_HOSTS:
+        return None
+    warc=md.get('warc_url')
+    if not isinstance(warc,str) or gethost(warc)!=host or len(warc)>2500:
+        return None
+    parts=urlsplit(warc if '://' in warc else 'https://'+warc)
+    path=parts.path.rstrip('/')
+    if host=='globalvoices.org':
+        if not re.match(r'^/20[0-9]{2}/[0-9]{2}/[0-9]{2}/[^/]+$',path) or re.search(r'(?i)\b(?:republished with permission|all rights reserved)\b',text):
+            return None
+    elif not path or ':' in path or path.startswith(('/w/','/index.php','/File','/Special')):
+        return None
+    if not re.search(r'\b(?:example|project|guide|community|planning|maintenance|transport|food|water|work|housing|education|garden)\b',text,re.I):
+        return None
+    evidence,claim=ARCHIVE_HOSTS[host]
+    # A publisher-level lead is weaker than a document license. Never elevate it to approval.
+    return {**md,'rights_evidence':evidence,'warc_url':warc},f'https://{host}{path}',claim,host.removeprefix('www.')+path,text
+
+
 def select(kind,row):
     md=row.get('metadata')
     text=row.get('text'); sid=row.get('id')
     if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
         return None
     url=md.get('url'); license=md.get('license'); group=str(sid)
-    if not isinstance(license,str) or not isinstance(url,str) or not url or len(url)>2500:
+    if not isinstance(url,str) or not url or len(url)>2500 or '\x00' in text or BENCH.search(text):
         return None
     host=gethost(url)
+    if kind=='open-web':
+        return select_web(text,md,url,host)
+    if not isinstance(license,str):
+        return None
     if kind=='foodista':
         if host not in ('foodista.com','www.foodista.com') or not CC_BY.search(license):
             return None
@@ -113,6 +146,31 @@ def select(kind,row):
         if host not in {'oercommons.org','www.oercommons.org'} or not OPEN_BY.fullmatch(license.strip()) or not PRACTICAL.search(text):
             return None
         group=url.partition('#')[0].partition('?')[0].rstrip('/')
+    elif kind.startswith(('doab-','wikibooks-')):
+        topic=kind.split('-',1)[1]
+        title=md.get('title')
+        if topic not in ('quantitative','practical') or not isinstance(title,str):
+            return None
+        if kind.startswith('wikibooks-'):
+            if host!='en.wikibooks.org' or str(md.get('namespace'))!='0' or not CC_BY_SA.fullmatch(license):
+                return None
+            path=urlsplit(url).path
+            if not path.startswith('/wiki/') or ':' in path:
+                return None
+            group=path.removeprefix('/wiki/').partition('/')[0]
+            subject=group.replace('_',' ').replace('%20',' ')
+        else:
+            if not OPEN_BY.fullmatch(license.strip()) or not host or not md.get('author') or not md.get('publisher'):
+                return None
+            book=md.get('book_id')
+            if not isinstance(book,(str,int)) or not str(book):
+                return None
+            group=str(book); subject=title
+        if topic=='quantitative':
+            if not QUANT_TITLE.search(subject) or not WORKED.search(text) or len(re.findall(r'\d+',text))<5:
+                return None
+        elif not PRACTICAL_TITLE.search(subject) or QUANT_TITLE.search(subject):
+            return None
     elif kind=='gutenberg':
         lang=md.get('language'); title=md.get('title') or ''
         if license!='Public Domain' or lang not in ('en','eng',['en'],['eng'],['English']) or not isinstance(title,str):
@@ -123,8 +181,6 @@ def select(kind,row):
             return None
     else:
         raise ValueError('unknown source rule')
-    if BENCH.search(text) or '\x00' in text:
-        return None
     return md,url,license,group,text
 
 
@@ -165,6 +221,17 @@ def rows(path,counters):
             yield obj
 
 
+def shard_window(files,spec):
+    offset=spec.get('offset',0); size=spec['files']
+    require(type(offset) is int and 0<=offset and type(size) is int and 1<=size<=32,'invalid source shard window')
+    return files[offset:offset+size]
+
+
+def split_holdout(rule,group):
+    lane='wikibooks' if rule.startswith('wikibooks-') else 'doab' if rule.startswith('doab-') else rule
+    return int.from_bytes(sha256((lane+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
+
+
 def collect(kind,root,exclusions,catalog=SPEC):
     from huggingface_hub import HfApi, hf_hub_download
     spec=read(catalog); s=spec['sources'][kind]; repo=s['repo']; rev=s['revision']
@@ -173,7 +240,9 @@ def collect(kind,root,exclusions,catalog=SPEC):
                                  revision=rev,repo_type='dataset',token=False)
     files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=768*MIB and
                   re.search(r'\.jsonl?\.gz$',x.path) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
-    require(files,'pinned dataset contains no bounded JSONL gzip sources')
+    files=shard_window(files,s)
+    require(files,'selected window contains no bounded JSONL gzip sources')
+    rule=s.get('rule',kind)
     folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
     card=folder/'upstream-card.md'
     with TemporaryDirectory(dir=root) as tmp:
@@ -182,7 +251,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
     seen=set(); c=Counter(); budget=s['max_text_mib']*MIB; records=[]
     text=folder/'documents.txt'; provenance=folder/'provenance.jsonl'; hold=folder/'evaluation-candidate.txt'; limit=False
     with text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
-        for f in files[:s['files']]:
+        for f in files:
             if limit:
                 break
             with TemporaryDirectory(dir=root) as tmp:
@@ -192,13 +261,13 @@ def collect(kind,root,exclusions,catalog=SPEC):
                 require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
                 records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
                 for row in rows(local,c):
-                    item=select(kind,row)
+                    item=select(rule,row)
                     if item is None:
                         c['source_rule_excluded']+=1
                         continue
                     md,url,license,group,body=item
                     # Group before selecting train versus proposed prose holdout; never score benchmarks here.
-                    held=int.from_bytes(sha256((kind+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
+                    held=split_holdout(rule,group)
                     for i, piece in enumerate(chunks(body)):
                         terms=words(piece)
                         if len(terms)<60:
@@ -216,7 +285,9 @@ def collect(kind,root,exclusions,catalog=SPEC):
                         c['retained_bytes']+=len(raw); c['holdout' if held else 'train']+=1
                         audit.write(json.dumps({'upstream_shard':f.path,'upstream_id':row['id'],'group':group,'url':url,
                                  'license':license,'attribution':md.get('authors',md.get('author',row.get('author'))),
-                                 'upstream_title':md.get('title',row.get('title')),'piece':i,'split':'holdout' if held else 'train',
+                                 'upstream_title':md.get('title',row.get('title')),'rights_evidence':md.get('rights_evidence'),
+                                 'publisher':md.get('publisher'),'warc_url':md.get('warc_url'),'warc_date':md.get('warc_date'),
+                                 'archive_record':md.get('provenance'),'piece':i,'split':'holdout' if held else 'train',
                                  'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
                     if limit:
                         break

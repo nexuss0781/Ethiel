@@ -5,13 +5,15 @@ on:
       - '.github/workflows/ethiel-grounded-bulk-candidates.yml'
       - 'configs/ethiel-grounded-bulk-candidates.json'
       - 'configs/ethiel-grounded-bulk-expansion.json'
+      - 'configs/ethiel-grounded-bulk-scale.json'
+      - 'tests/grounded_bulk_candidates.py'
       - 'scripts/fresh/native_cpu_bulk*.py'
   workflow_dispatch:
     inputs:
       catalog:
         type: choice
-        options: [expansion, base]
-        default: expansion
+        options: [scale, expansion, base]
+        default: scale
 permissions:
   actions: read
   contents: read
@@ -23,27 +25,51 @@ env:
   HF_HUB_DISABLE_TELEMETRY: '1'
   HF_HUB_DISABLE_XET: '1'
 jobs:
+  plan:
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    outputs:
+      sources: ${{ steps.plan.outputs.sources }}
+      catalog: ${{ steps.plan.outputs.catalog }}
+      spec: ${{ steps.plan.outputs.spec }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          CATALOG: ${{ inputs.catalog || 'scale' }}
+        run: |
+          case "$CATALOG" in
+            base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
+            expansion) spec=configs/ethiel-grounded-bulk-expansion.json ;;
+            scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
+            *) exit 1 ;;
+          esac
+          python3 -B tests/grounded_bulk_candidates.py
+          printf 'catalog=%s\nspec=%s\n' "$CATALOG" "$spec" >> "$GITHUB_OUTPUT"
+          jq -ec '"sources=" + (.sources | keys | tojson)' "$spec" -r >> "$GITHUB_OUTPUT"
   acquire:
+    needs: plan
     if: github.repository == 'nexuss0781/Ethiel'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
-        source: ${{ fromJSON(inputs.catalog == 'base' && '["foodista","govinfo","pressbooks","gutenberg"]' || '["wikivoyage","libretexts","oercommons","govinfo-filtered"]') }}
+        source: ${{ fromJSON(needs.plan.outputs.sources) }}
     env:
       SOURCE: ${{ matrix.source }}
-      CATALOG: ${{ inputs.catalog || 'expansion' }}
+      CATALOG: ${{ needs.plan.outputs.catalog }}
+      CATALOG_PATH: ${{ needs.plan.outputs.spec }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: pins
         run: |
-          spec=configs/ethiel-grounded-bulk-expansion.json
-          if [[ "$CATALOG" == base ]]; then spec=configs/ethiel-grounded-bulk-candidates.json; fi
-          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$spec" >> "$GITHUB_OUTPUT"
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$CATALOG_PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v5
         with:
           artifact-ids: ${{ steps.pins.outputs.id }}
@@ -65,7 +91,9 @@ jobs:
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py --root "$RUNNER_TEMP/candidate" --catalog "$CATALOG"
           jq -r '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish only aggregate candidate counts
-        run: jq '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
+        run: |
+          jq '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
+          jq -r '"::notice title=" + .source + "::" + (.counts | tojson)' receipt.json
       - uses: actions/upload-artifact@v4
         with:
           name: bulk-counts-${{ matrix.source }}
