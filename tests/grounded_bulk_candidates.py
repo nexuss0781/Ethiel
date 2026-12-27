@@ -119,7 +119,7 @@ def main():
     assert all(cfg['max_file_mib']==8192 for cfg in recovery.values() if cfg['format']=='stories')
     seen={}
     for wave in CATALOGS:
-        if wave=='practical-plus-recovery':
+        if wave in ('practical-plus-recovery','routed-repair'):
             continue  # a recovery is a replacement, not a disjoint wave
         for key,cfg in read(CATALOGS[wave])['sources'].items():
             rule=cfg.get('rule',key)

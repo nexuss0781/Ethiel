@@ -203,21 +203,42 @@ def archive_rows(f,s):
                 break
 
 
+EOT_PATH=re.compile(rb'(?:https://eotarchive\.s3\.amazonaws\.com/)?(crawl-data/EOT-2024/segments/[^/\s]+/wet/[a-zA-Z0-9_.-]+\.wet\.gz)')
+
+
+def eot_window(compressed,offset,count,max_expanded=512*MIB):
+    """Keep the original deterministic order using a heap, not a decompressed in-memory index."""
+    from io import BytesIO
+    from heapq import nsmallest
+    if not (0<=offset<=1000 and 1<=count<=8):
+        raise ValueError('invalid EOT shard window')
+
+    def candidates():
+        scanned=0
+        with gzip.GzipFile(fileobj=BytesIO(compressed)) as source:
+            while line:=source.readline(1025):
+                scanned+=len(line)
+                if scanned>max_expanded or len(line)>1024:
+                    raise ValueError('EOT index exceeds streamed manifest envelope')
+                if match:=EOT_PATH.fullmatch(line.strip()):
+                    path=match[1]
+                    yield sha256(path).digest(),path
+    selected=nsmallest(offset+count,candidates())
+    if len(selected)!=offset+count or len(set(selected))!=len(selected):
+        raise ValueError('EOT WET index does not cover a unique planned window')
+    return [p.decode('ascii') for _,p in selected[offset:]]
+
+
 def eot_rows(f,s,root):
     from warcio.archiveiterator import ArchiveIterator
     hosts={'eotarchive.s3.amazonaws.com'}
     manifest=EOT+'crawl-data/EOT-2024/wet.paths.gz'
     raw=f.get(manifest,hosts,16*MIB)
     if not raw: return
-    from io import BytesIO
-    with gzip.GzipFile(fileobj=BytesIO(raw)) as z:
-        paths=z.read(64*MIB+1)
-    if len(paths)>64*MIB: raise ValueError('EOT index exceeds manifest envelope')
-    options=sorted({p for p in paths.decode('ascii').splitlines() if re.fullmatch(r'crawl-data/EOT-2024/segments/[^/]+/wet/[a-zA-Z0-9_.-]+\.wet\.gz',p)},key=lambda p:sha256(p.encode()).digest())
-    if len(options)<s['offset']+s['files']: raise ValueError('EOT WET index does not cover planned window')
+    options=eot_window(raw,s['offset'],s['files'])
     f.c['readable_listings']+=1
     seen=set()
-    for path in options[s['offset']:s['offset']+s['files']]:
+    for path in options:
         if not f.active(): break
         with TemporaryDirectory(dir=root) as tmp:
             local=Path(tmp)/'input.wet.gz'
@@ -235,6 +256,53 @@ def eot_rows(f,s,root):
                     host=parsed(url).hostname
                     yield path,row(url,text.decode('utf-8','replace'),url,parsed(url).path.replace('-',' '),
                                    'Publisher authorship and reuse pending; not cleared',url,host)
+    if not f.c['visited_shards']:
+        raise ValueError('no selected EOT WET shard downloaded within its envelope')
+
+
+def github_docs_rows(f,s):
+    repo=s['repo']; revision=s['revision']; prefix,license=DOCS[repo]
+    if repo!='kubernetes/website' or not re.fullmatch(r'[a-f0-9]{40}',revision):
+        raise ValueError('invalid scoped documentation source')
+    root=f'https://api.github.com/repos/{repo}/git/trees/'
+    cursor=revision
+    for part in prefix.strip('/').split('/'):
+        response=f.json(root+cursor,{'api.github.com'})
+        cursor=next((v.get('sha') for v in (response or {}).get('tree',[]) if v.get('type')=='tree' and v.get('path')==part),None)
+        if not isinstance(cursor,str) or not re.fullmatch(r'[a-f0-9]{40}',cursor):
+            raise ValueError('pinned documentation subtree could not be verified')
+    index=f.json(root+cursor+'?recursive=1',{'api.github.com'})
+    if not isinstance(index,dict) or index.get('truncated') or index.get('sha')!=cursor:
+        raise ValueError('documentation subtree listing is missing or incomplete')
+    f.c['readable_listings']+=1
+    entries={}
+    for v in index.get('tree',[]):
+        path=v.get('path'); size=v.get('size'); blob=v.get('sha')
+        if (v.get('type')!='blob' or not within(path) or not path.startswith(('tasks/','tutorials/','setup/'))
+                or not path.endswith('.md') or path.endswith('_index.md') or type(size) is not int
+                or not 720<=size<=384*1024 or not isinstance(blob,str) or not re.fullmatch(r'[a-f0-9]{40}',blob)):
+            continue
+        entries[path]=(size,blob)
+    from hashlib import sha1
+    # SHA-1 is used only to check the published Git blob identity, not as a security boundary.
+    for path in sorted(entries,key=lambda p:sha256(p.encode()).digest())[:420]:
+        if not f.active(): break
+        size,claimed=entries[path]; path=prefix+path
+        url=f'https://raw.githubusercontent.com/{repo}/{revision}/{path}'
+        data=f.get(url,{'raw.githubusercontent.com'},384*1024)
+        if data is None:
+            continue
+        if len(data)!=size or sha1(f'blob {size}\0'.encode()+data).hexdigest()!=claimed:
+            f.c['upstream_blob_mismatch']+=1; continue
+        f.c['verified_docs']+=1
+        text=data.decode('utf-8','replace')
+        text=re.sub(r'(?s)\A---\n.*?\n---\n','',text)
+        text=re.sub(r'(?ms)^```[^\n]*\n.*?^```[^\n]*\n?','\n',text)
+        uri=f'https://github.com/{repo}/blob/{revision}/{path}'
+        yield url,row(path,text,uri,path.rsplit('/',1)[-1].replace('-',' '),license,
+                      f'https://github.com/{repo}/blob/{revision}/LICENSE',repo,repo)
+    if not f.c['verified_docs']:
+        raise ValueError('could not retrieve any pinned documentation blobs')
 
 
 def markdown_rows(f,s,root):
@@ -292,11 +360,13 @@ def live_rows(s,root,c,receipts):
         f=Fetch(session,c,receipts,s)
         fmt=s['format']
         iterator=(archive_rows(f,s) if fmt=='route-archive' else eot_rows(f,s,root) if fmt=='route-eot'
-                  else markdown_rows(f,s,root) if fmt=='route-markdown' else direct_rows(f,s))
+                  else markdown_rows(f,s,root) if fmt=='route-markdown' else github_docs_rows(f,s) if fmt=='route-github-docs' else direct_rows(f,s))
         from contextlib import closing
         with closing(iterator):
             for path,document in iterator:
                 c['input_rows']+=1
                 yield path,document
         if not c['readable_listings']:
-            raise ValueError('no readable source response within the route envelope')
+            raise ValueError(f'no readable source response within route envelope (requests={c["requests"]}, '
+                             f'non_200={c["non_200"]}, network_errors={c["network_errors"]}, '
+                             f'cap_hits={c["download_envelope_hits"]})')

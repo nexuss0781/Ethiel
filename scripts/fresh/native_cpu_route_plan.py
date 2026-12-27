@@ -10,7 +10,7 @@ import re
 
 from campaign import read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import ROUTED
+from native_cpu_bulk_candidates import ROUTED, routed_replacements
 
 
 def config():
@@ -62,9 +62,18 @@ def followup(sources,limits,estimate,run):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--estimate',type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--estimate',type=Path)
+    p.add_argument('--resume',action='store_true'); a=p.parse_args()
     sources,limits=config()
-    keys=followup(sources,limits,read(a.estimate),os.environ['GITHUB_RUN_ID']) if a.estimate else sorted(k for k,s in sources.items() if s['phase']=='pilot')
+    if a.estimate:
+        estimate=read(a.estimate)
+        require(estimate.get('routed_resumed',False)==a.resume,'wrong routed estimate resume flag')
+        keys=followup(sources,limits,estimate,os.environ['GITHUB_RUN_ID'])
+        print(f'::notice title=Routed follow-up decision::{len(keys)} jobs; estimated quota shortfall {estimate["estimated_remaining"]:,} targets.')
+    elif a.resume:
+        keys=sorted(routed_replacements())
+    else:
+        keys=sorted(k for k,s in sources.items() if s['phase']=='pilot')
     # An empty matrix is skipped by the caller, with an empty JSON list for the final audit.
     with open(os.environ['GITHUB_OUTPUT'],'a') as f:
         f.write(f'count={len(keys)}\nsources={json.dumps(keys,separators=(",",":"))}\n')

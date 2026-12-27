@@ -24,7 +24,7 @@ def main():
     existing=None
     if a.resume_source:
         from huggingface_hub.errors import EntryNotFoundError
-        require(a.catalog=='routed' and a.resume_source in catalog['sources'],'invalid resume source')
+        require(a.catalog in ('routed','routed-repair') and a.resume_source in catalog['sources'],'invalid resume source')
         api,token=writer(); rev=revision(api.model_info(REPO,token=token).sha)
         prefix=f'{PREFIX}/candidate-tranches/gh-{run}/bulk/{a.resume_source}'
         try:

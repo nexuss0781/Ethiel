@@ -8,6 +8,10 @@ inputs:
     required: false
     default: '[]'
     description: JSON list of allowed follow-up batches
+  resume:
+    required: false
+    default: 'false'
+    description: Use the original and replacement run receipts
   custody-token:
     required: true
     description: Private candidate custody token
@@ -36,11 +40,14 @@ runs:
         HF_HUB_CACHE: ${{ runner.temp }}/routed-audit-cache
         AUDIT_STAGE: ${{ inputs.stage }}
         FOLLOWUP: ${{ inputs.followup }}
+        ROUTED_RESUME: ${{ inputs.resume }}
       run: |
+        resume=()
+        if [[ "$ROUTED_RESUME" == true ]]; then resume=(--resume-routed); fi
         "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
-          --routed-stage "$AUDIT_STAGE" --routed-followup "$FOLLOWUP" --exclusions exclusions/public-exclusion-sha256.txt
+          --routed-stage "$AUDIT_STAGE" "${resume[@]}" --routed-followup "$FOLLOWUP" --exclusions exclusions/public-exclusion-sha256.txt
         "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
-          --routed-stage "$AUDIT_STAGE" --audit-run "$GITHUB_RUN_ID" --binary build/ethiel --out routed-tokens.json
+          --routed-stage "$AUDIT_STAGE" "${resume[@]}" --audit-run "$GITHUB_RUN_ID" --binary build/ethiel --out routed-tokens.json
     - uses: actions/upload-artifact@v4
       with:
         name: routed-${{ inputs.stage }}-token-counts

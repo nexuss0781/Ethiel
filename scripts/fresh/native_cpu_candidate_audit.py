@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PLUS_RECOVERY, PRACTICAL_WAVE, ROUTED, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PLUS_RECOVERY, PRACTICAL_WAVE, ROUTED, ROUTED_REPAIR, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, routed_replacements, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -30,8 +30,11 @@ def practical_plus_pins(run, recovery=False):
     return pins
 
 
-def routed_pins(run):
-    return {**practical_plus_pins(read(ROUTED)['planning']['base_recovery_run'],True),'routed_tranche_run':run}
+def routed_pins(run,resume=False):
+    pins={**practical_plus_pins(read(ROUTED)['planning']['base_recovery_run'],True),'routed_tranche_run':run}
+    if resume:
+        pins.update(routed_tranche_run=read(ROUTED_REPAIR)['planning']['resume_routed_run'],routed_repair_run=run)
+    return pins
 
 
 def audit_prefix(run,stage=None):
@@ -78,6 +81,11 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None, route
     if 'routed_tranche_run' in pins:
         require(routed_selected is not None and 'practical_plus_recovery_run' in pins,'route selection or recovery pin missing')
         bulk_waves+=(('routed_tranche_run',ROUTED),)
+    replace=set()
+    if 'routed_repair_run' in pins:
+        require('routed_tranche_run' in pins,'missing original route run')
+        replace=routed_replacements()
+        bulk_waves+=(('routed_repair_run',ROUTED_REPAIR),)
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
@@ -85,15 +93,18 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None, route
     for batch,catalog in bulk_waves:
         base=f'{root}/gh-{pins[batch]}/bulk'
         for source,spec in read(catalog)['sources'].items():
-            if (catalog==PLUS and source in recovery_sources) or (catalog==ROUTED and source not in routed_selected):
+            if (catalog==PLUS and source in recovery_sources) or (catalog in (ROUTED,ROUTED_REPAIR) and source not in routed_selected):
+                continue
+            if replace and catalog==ROUTED and (source in replace or spec['phase']!='pilot'):
                 continue
             prefix=f'{base}/{source}'
             from huggingface_hub.errors import EntryNotFoundError
             try:
                 d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
             except EntryNotFoundError:
-                if (catalog not in (PLUS,PLUS_RECOVERY,ROUTED) or missing is None
-                        or ('routed_tranche_run' in pins and catalog!=ROUTED)):
+                optional=(catalog==ROUTED_REPAIR if replace else catalog==ROUTED if 'routed_tranche_run' in pins
+                          else catalog in (PLUS,PLUS_RECOVERY))
+                if missing is None or not optional:
                     raise
                 missing.append(source)
                 continue
@@ -238,7 +249,8 @@ def main():
     group.add_argument('--include-this-practical-plus-run',action='store_true')
     group.add_argument('--include-this-practical-plus-recovery',action='store_true')
     group.add_argument('--routed-stage',choices=('pilot','final'))
-    p.add_argument('--routed-followup'); a=p.parse_args()
+    p.add_argument('--routed-followup'); p.add_argument('--resume-routed',action='store_true'); a=p.parse_args()
+    require(not a.resume_routed or a.routed_stage,'resumed audit requires a routed stage')
     run=os.getenv('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
     plan=read(DEFAULT); floors={s['id']:s['unique_floor'] for s in plan['sources']}; pins=read(INPUT)
@@ -251,7 +263,7 @@ def main():
         pins=practical_plus_pins(run,a.include_this_practical_plus_recovery)
     selected=route_selection(a.routed_stage,a.routed_followup) if a.routed_stage else None
     if selected is not None:
-        pins=routed_pins(run)
+        pins=routed_pins(run,a.resume_routed)
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     upstream_counts={}
@@ -279,7 +291,7 @@ def main():
                     'applied_pilot_accepted':accepted_by_source if a.applied_pilot_frontier_run else {},
                     'practical_plus_accepted':accepted_by_source if plus else {},
                     'missing_practical_plus_lanes':(missing or []) if plus else [],
-                    'routed_selected':selected,'routed_stage':a.routed_stage,
+                    'routed_selected':selected,'routed_stage':a.routed_stage,'routed_resumed':a.resume_routed,
                     'routed_accepted':accepted_by_source if selected is not None else {},
                     'routed_missing':missing if selected is not None else [],
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,

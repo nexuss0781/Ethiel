@@ -64,7 +64,7 @@ jobs:
         run: python3 -B scripts/fresh/native_cpu_route_plan.py --estimate routed-tokens.json
   followup:
     needs: route
-    if: ${{ needs.route.outputs.count != '0' }}
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.count != '0' }}
     strategy:
       fail-fast: false
       max-parallel: 8

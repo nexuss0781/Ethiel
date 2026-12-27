@@ -29,7 +29,8 @@ APPLIED=ROOT/'configs/ethiel-grounded-bulk-applied.json'
 PLUS=ROOT/'configs/ethiel-grounded-bulk-practical-plus.json'
 PLUS_RECOVERY=ROOT/'configs/ethiel-grounded-bulk-practical-plus-recovery.json'
 ROUTED=ROOT/'configs/ethiel-grounded-bulk-routed.json'
-CATALOGS={'routed':ROUTED,'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS,'practical-plus-recovery':PLUS_RECOVERY}
+ROUTED_REPAIR=ROOT/'configs/ethiel-grounded-bulk-routed-repair.json'
+CATALOGS={'routed-repair':ROUTED_REPAIR,'routed':ROUTED,'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS,'practical-plus-recovery':PLUS_RECOVERY}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -49,6 +50,16 @@ GOV_COLLECTIONS={'GOVPUB','GAOREPORTS','BUDGET','ERP','COMPS','GPO','ECONI','HMA
 BENCH=re.compile(r'(?i)\b(?:hellaswag|winogrande|openbookqa|gsm8k|triviaqa|commonsenseqa|mmlu|ai2 reasoning challenge)\b')
 EMAIL=re.compile(r'(?i)\b[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b')
 US_PHONE=re.compile(r'(?<!\d)(?:\+1[-. ]?)?\(?[2-9]\d{2}\)?[-. ]\d{3}[-. ]\d{4}(?!\d)')
+
+
+def routed_replacements():
+    original=read(ROUTED)['sources']; repair=read(ROUTED_REPAIR); updated=repair['sources']
+    old_pilots={s for s,v in original.items() if v['phase']=='pilot'}
+    replace={s for s,v in updated.items() if v['phase']=='pilot'}
+    require(replace<old_pilots and len(old_pilots-replace)==repair['planning']['verified_pilot_batches'] and
+            set(updated)-replace==set(original)-old_pilots,'invalid routed resume overlay')
+    require(all(original[s]==v for s,v in updated.items() if s not in replace),'follow-up spec drift')
+    return replace
 
 
 def words(text):
@@ -404,7 +415,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
     from contextlib import closing
     with closing(items), text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
         for upstream_path,row in items:
-            if catalog==ROUTED and not routed and isinstance(row.get('text'),str) and SENSITIVE_TOPICS.search(row['text']):
+            if catalog in (ROUTED,ROUTED_REPAIR) and not routed and isinstance(row.get('text'),str) and SENSITIVE_TOPICS.search(row['text']):
                 c['source_rule_excluded']+=1
                 continue
             item=select(rule,row)
@@ -437,14 +448,14 @@ def collect(kind,root,exclusions,catalog=SPEC):
                          'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
             if limit:
                 break
-    if catalog in (APPLIED,PLUS,PLUS_RECOVERY,ROUTED):
+    if catalog in (APPLIED,PLUS,PLUS_RECOVERY,ROUTED,ROUTED_REPAIR):
         if live:
             c['planned_pages']=s['files']
         else:
             c['visited_shards']=len(records)
             c['planned_shards']=len(files)
         c['retention_cap_reached']=int(limit)
-    if catalog==ROUTED:
+    if catalog in (ROUTED,ROUTED_REPAIR):
         c['input_bytes']=c.get('wire_bytes',sum(r['bytes'] for r in records))
     counts=dict(c)
     # Empty results are diagnostic receipts, not a fabricated source shard.
@@ -464,7 +475,7 @@ def main():
     from time import monotonic
     start=monotonic()
     collect(a.source,a.out,exclude_index(a.exclusions,spec['public_exclusions']['sha256']),catalog)
-    if catalog==ROUTED:
+    if catalog in (ROUTED,ROUTED_REPAIR):
         path=a.out/'candidate.json'; saved=read(path)
         saved['counts']['filter_seconds']=max(1,round(monotonic()-start))
         dump(path,saved)

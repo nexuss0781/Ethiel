@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Offline envelope, provenance, and routing checks."""
 from collections import Counter
+import gzip
+from hashlib import sha256
 from copy import deepcopy
 from pathlib import Path
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/fresh'))
-from native_cpu_bulk_candidates import CATALOGS, select
-from native_cpu_practical_route import agency_url, archive_identity, Fetch, row
+from native_cpu_bulk_candidates import CATALOGS, routed_replacements, select
+from native_cpu_practical_route import agency_url, archive_identity, eot_window, Fetch, row
 from native_cpu_route_plan import config, followup
 from campaign import read
 
@@ -35,6 +37,16 @@ def main():
     assert select('route-practical',doc)
     assert not select('route-practical',{**doc,'text':text+'All rights reserved.'})
     assert not select('route-practical',{**doc,'text':text+'HellaSwag.'})
+    paths=[f'crawl-data/EOT-2024/segments/IA-000/wet/file-{i}.warc.wet.gz' for i in range(20)]
+    encoded=gzip.compress(('\n'.join('https://eotarchive.s3.amazonaws.com/'+p for p in reversed(paths))+'\n').encode())
+    assert eot_window(encoded,8,3)==sorted(paths,key=lambda p:sha256(p.encode()).digest())[8:11]
+    try:
+        eot_window(encoded,0,2,max_expanded=48)
+    except ValueError as failure:
+        assert 'envelope' in str(failure)
+    else:
+        raise AssertionError('oversized expanded manifest was accepted')
+    assert routed_replacements()=={'manuals-upstream-kubernetes','practical-publisher-devolved',*(f'practical-eot-0{i}' for i in range(1,5))}
     sources,limits=config()
     prior=read(CATALOGS['applied'])['sources'].values()
     used={s['offset'] for s in prior if s.get('rule')=='applied-github'}

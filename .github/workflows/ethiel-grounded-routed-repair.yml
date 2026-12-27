@@ -1,0 +1,95 @@
+name: Ethiel Grounded — resume on-demand corpus preparation
+on:
+  push:
+    branches: [arena/bd3f08ca-ethiel]
+    paths:
+      - 'configs/ethiel-grounded-bulk-routed-repair.json'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-grounded-routed-repair-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DOWNLOAD_TIMEOUT: '120'
+  HF_HUB_DISABLE_XET: '1'
+jobs:
+  plan:
+    if: github.repository == 'nexuss0781/Ethiel' && github.ref == 'refs/heads/arena/bd3f08ca-ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sources: ${{ steps.plan.outputs.sources }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          python3 -B tests/grounded_routed_corpus.py
+          python3 -B scripts/fresh/native_cpu_route_plan.py --resume
+  pilot:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        source: ${{ fromJSON(needs.plan.outputs.sources) }}
+    uses: ./.github/workflows/ethiel-grounded-routed-batch.yml
+    with:
+      source: ${{ matrix.source }}
+      catalog: routed-repair
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+  route:
+    needs: [plan, pilot]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    outputs:
+      sources: ${{ steps.route.outputs.sources }}
+      count: ${{ steps.route.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/routed-corpus-audit
+        with:
+          stage: pilot
+          resume: 'true'
+          custody-token: ${{ secrets.HF_TOKEN }}
+      - id: route
+        name: Allocate remaining acquisition budget by screened yield and quota gap
+        run: python3 -B scripts/fresh/native_cpu_route_plan.py --resume --estimate routed-tokens.json
+  followup:
+    needs: route
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.count != '0' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        source: ${{ fromJSON(needs.route.outputs.sources) }}
+    uses: ./.github/workflows/ethiel-grounded-routed-batch.yml
+    with:
+      source: ${{ matrix.source }}
+      catalog: routed-repair
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+  final-audit:
+    needs: [route, followup]
+    if: ${{ !cancelled() && needs.route.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/routed-corpus-audit
+        with:
+          stage: final
+          resume: 'true'
+          followup: ${{ needs.route.outputs.sources }}
+          custody-token: ${{ secrets.HF_TOKEN }}

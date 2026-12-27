@@ -25,7 +25,7 @@ def split(sample):
     return int(sample['normalized_sha256'][:8],16)%3==0
 
 
-def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False, recovery=False, routed_stage=None):
+def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False, recovery=False, routed_stage=None, resume_routed=False):
     require(re.fullmatch('[1-9][0-9]*',run), 'invalid audited run')
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     prefix=audit_prefix(run,routed_stage)
@@ -40,8 +40,8 @@ def validate(run, include_frontier=False, applied_pilot_frontier_run=None, inclu
         pins=practical_plus_pins(run,recovery)
     selected=None
     if routed_stage:
-        pins=routed_pins(run)
-        require(audit['routed_stage']==routed_stage,'wrong routing checkpoint')
+        pins=routed_pins(run,resume_routed)
+        require(audit.get('routed_resumed',False)==resume_routed and audit['routed_stage']==routed_stage,'wrong routing checkpoint')
         pilot=set(route_selection('pilot'))
         selected=route_selection(routed_stage,[s for s in audit['routed_selected'] if s not in pilot])
         require(selected==audit['routed_selected'],'routing checkpoint selection changed')
@@ -159,10 +159,11 @@ def main():
     group.add_argument('--include-practical-plus',action='store_true')
     group.add_argument('--include-practical-plus-recovery',action='store_true')
     group.add_argument('--routed-stage',choices=('pilot','final'))
+    p.add_argument('--resume-routed',action='store_true')
     p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path); a=p.parse_args()
     config=read(DEFAULT)
     plus=a.include_practical_plus or a.include_practical_plus_recovery
-    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,plus,a.include_practical_plus_recovery,a.routed_stage)
+    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,plus,a.include_practical_plus_recovery,a.routed_stage,a.resume_routed)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp); strata,totals=candidates(root,stream,rev,head,prefix,audit,token)
         binary=a.binary.resolve(); tok,fit_bytes,vocab,fingerprint=fit_native(root,binary,config,strata)
@@ -180,7 +181,7 @@ def main():
                 'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows,'applied_pilot':pilot if not plus else {},
                 'practical_plus':pilot if plus else {},
                 'missing_practical_plus_lanes':audit.get('missing_practical_plus_lanes',[]),
-                'routed_stage':a.routed_stage,'routed_estimates':pilot if a.routed_stage else {},
+                'routed_stage':a.routed_stage,'routed_resumed':a.resume_routed,'routed_estimates':pilot if a.routed_stage else {},
                 'routed_missing':audit.get('routed_missing',[]),
                 'routed_counts':{s:audit['upstream_counts'][s] for s in pilot} if a.routed_stage else {}}
         dump(a.out,result)

@@ -5,6 +5,9 @@ on:
       source:
         type: string
         required: true
+      catalog:
+        type: string
+        default: routed
     secrets:
       HF_TOKEN:
         required: true
@@ -23,13 +26,17 @@ jobs:
     timeout-minutes: 155
     env:
       SOURCE: ${{ inputs.source }}
+      CATALOG: ${{ inputs.catalog }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: pins
         run: |
-          spec=configs/ethiel-grounded-bulk-routed.json
+          case "$CATALOG" in
+            routed|routed-repair) spec="configs/ethiel-grounded-bulk-$CATALOG.json" ;;
+            *) exit 1 ;;
+          esac
           jq -e --arg s "$SOURCE" '.sources[$s]' "$spec" > /dev/null
           jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$spec" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v5
@@ -50,7 +57,7 @@ jobs:
           HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py \
-            --catalog routed --root "$RUNNER_TEMP/candidate" --resume-source "$SOURCE"
+            --catalog "$CATALOG" --root "$RUNNER_TEMP/candidate" --resume-source "$SOURCE"
       - id: collect
         name: Download and filter one input window without custody credentials
         run: |
@@ -59,7 +66,7 @@ jobs:
             exit 0
           fi
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_candidates.py \
-            --catalog routed --source "$SOURCE" --out "$RUNNER_TEMP/candidate" \
+            --catalog "$CATALOG" --source "$SOURCE" --out "$RUNNER_TEMP/candidate" \
             --exclusions exclusions/public-exclusion-sha256.txt
       - name: Stage only filtered candidates privately and verify readback
         if: steps.collect.outputs.reused != 'true'
@@ -68,7 +75,7 @@ jobs:
           HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py \
-            --catalog routed --root "$RUNNER_TEMP/candidate"
+            --catalog "$CATALOG" --root "$RUNNER_TEMP/candidate"
       - name: Publish only aggregate receipt
         run: |
           jq '{source:.source_id,counts:.counts,status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
