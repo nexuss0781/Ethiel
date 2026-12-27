@@ -16,7 +16,8 @@ from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
 from native_cpu_applied_rules import select_applied
 from native_cpu_frontier_rules import select_frontier
-from native_cpu_practical_plus import dotgov_row, public_rows, select_plus, stories_rows
+from native_cpu_practical_route import live_rows, select_route
+from native_cpu_practical_plus import SENSITIVE_TOPICS, dotgov_row, public_rows, select_plus, stories_rows
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
@@ -27,7 +28,8 @@ FRONTIER=ROOT/'configs/ethiel-grounded-bulk-frontier.json'
 APPLIED=ROOT/'configs/ethiel-grounded-bulk-applied.json'
 PLUS=ROOT/'configs/ethiel-grounded-bulk-practical-plus.json'
 PLUS_RECOVERY=ROOT/'configs/ethiel-grounded-bulk-practical-plus-recovery.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS,'practical-plus-recovery':PLUS_RECOVERY}
+ROUTED=ROOT/'configs/ethiel-grounded-bulk-routed.json'
+CATALOGS={'routed':ROUTED,'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS,'practical-plus-recovery':PLUS_RECOVERY}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -105,6 +107,8 @@ def select(kind,row):
     text=row.get('text'); sid=row.get('id')
     if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
         return None
+    if kind.startswith('route-'):
+        return None if '\x00' in text or BENCH.search(text) else select_route(kind,row,text,md,sid)
     if kind.startswith('plus-'):
         return None if '\x00' in text or BENCH.search(text) else select_plus(kind,row,text,md,sid)
     if kind.startswith('applied-'):
@@ -388,17 +392,21 @@ def collect(kind,root,exclusions,catalog=SPEC):
     card=folder/'upstream-card.md'
     seen=set(); c=Counter(); budget=s['max_text_mib']*MIB; records=[]
     text=folder/'documents.txt'; provenance=folder/'provenance.jsonl'; hold=folder/'evaluation-candidate.txt'; limit=False
-    live=s.get('format') in ('govuk','worldbank')
+    routed=s.get('format','').startswith('route-')
+    live=routed or s.get('format') in ('govuk','worldbank')
     if live:
         files=[]
         card.write_text('Live publisher snapshot. Captured response hashes are in candidate.json.\n'+s['source_policy']+'\n')
-        items=public_rows(s,c,records)
+        items=live_rows(s,root,c,records) if routed else public_rows(s,c,records)
     else:
         files=hf_shards(s,root,card)
         items=hf_rows(s,root,files,c,records)
     from contextlib import closing
     with closing(items), text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
         for upstream_path,row in items:
+            if catalog==ROUTED and not routed and isinstance(row.get('text'),str) and SENSITIVE_TOPICS.search(row['text']):
+                c['source_rule_excluded']+=1
+                continue
             item=select(rule,row)
             if item is None:
                 c['source_rule_excluded']+=1
@@ -429,13 +437,15 @@ def collect(kind,root,exclusions,catalog=SPEC):
                          'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
             if limit:
                 break
-    if catalog in (APPLIED,PLUS,PLUS_RECOVERY):
+    if catalog in (APPLIED,PLUS,PLUS_RECOVERY,ROUTED):
         if live:
             c['planned_pages']=s['files']
         else:
             c['visited_shards']=len(records)
             c['planned_shards']=len(files)
         c['retention_cap_reached']=int(limit)
+    if catalog==ROUTED:
+        c['input_bytes']=c.get('wire_bytes',sum(r['bytes'] for r in records))
     counts=dict(c)
     # Empty results are diagnostic receipts, not a fabricated source shard.
     retained=[fact(p,root) for p in (text,hold,provenance,card) if p.stat().st_size]
@@ -451,7 +461,13 @@ def main():
     p.add_argument('--out',type=Path,required=True); p.add_argument('--exclusions',type=Path,required=True)
     p.add_argument('--catalog',choices=CATALOGS,default='base')
     a=p.parse_args(); catalog=CATALOGS[a.catalog]; spec=read(catalog)
+    from time import monotonic
+    start=monotonic()
     collect(a.source,a.out,exclude_index(a.exclusions,spec['public_exclusions']['sha256']),catalog)
+    if catalog==ROUTED:
+        path=a.out/'candidate.json'; saved=read(path)
+        saved['counts']['filter_seconds']=max(1,round(monotonic()-start))
+        dump(path,saved)
 
 
 if __name__=='__main__':

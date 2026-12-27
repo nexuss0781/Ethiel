@@ -1,0 +1,83 @@
+name: Ethiel Grounded — collect one bounded routed batch
+on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+    secrets:
+      HF_TOKEN:
+        required: true
+permissions:
+  actions: read
+  contents: read
+env:
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DOWNLOAD_TIMEOUT: '90'
+  HF_HUB_DISABLE_XET: '1'
+jobs:
+  batch:
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    env:
+      SOURCE: ${{ inputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        run: |
+          spec=configs/ethiel-grounded-bulk-routed.json
+          jq -e --arg s "$SOURCE" '.sources[$s]' "$spec" > /dev/null
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$spec" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.pins.outputs.id }}
+          run-id: ${{ steps.pins.outputs.run }}
+          github-token: ${{ github.token }}
+          path: exclusions
+      - name: Install bounded readers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          pip="$RUNNER_TEMP/transport/bin/pip"
+          "$pip" -q install huggingface-hub==0.36.0 requests==2.32.5 beautifulsoup4==4.13.5 warcio==1.7.5
+      - name: Reuse an existing verified checkpoint on a retry
+        if: github.run_attempt != '1'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py \
+            --catalog routed --root "$RUNNER_TEMP/candidate" --resume-source "$SOURCE"
+      - id: collect
+        name: Download and filter one input window without custody credentials
+        run: |
+          if [[ -f "$RUNNER_TEMP/candidate/candidate.json" ]]; then
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_candidates.py \
+            --catalog routed --source "$SOURCE" --out "$RUNNER_TEMP/candidate" \
+            --exclusions exclusions/public-exclusion-sha256.txt
+      - name: Stage only filtered candidates privately and verify readback
+        if: steps.collect.outputs.reused != 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py \
+            --catalog routed --root "$RUNNER_TEMP/candidate"
+      - name: Publish only aggregate receipt
+        run: |
+          jq '{source:.source_id,counts:.counts,status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
+          jq -r '"::notice title=" + .source + "::" + (.counts | tojson)' receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routed-counts-${{ inputs.source }}
+          path: receipt.json
+          if-no-files-found: error
+          overwrite: true
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/candidate-cache" exclusions

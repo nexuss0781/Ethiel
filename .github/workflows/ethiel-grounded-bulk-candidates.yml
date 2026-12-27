@@ -36,7 +36,7 @@ env:
   HF_HUB_DISABLE_XET: '1'
 jobs:
   plan:
-    if: github.repository == 'nexuss0781/Ethiel'
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
     runs-on: ubuntu-24.04
     outputs:
       sources: ${{ steps.plan.outputs.sources }}

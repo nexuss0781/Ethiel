@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PLUS_RECOVERY, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PLUS_RECOVERY, PRACTICAL_WAVE, ROUTED, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -30,6 +30,26 @@ def practical_plus_pins(run, recovery=False):
     return pins
 
 
+def routed_pins(run):
+    return {**practical_plus_pins(read(ROUTED)['planning']['base_recovery_run'],True),'routed_tranche_run':run}
+
+
+def audit_prefix(run,stage=None):
+    return f'{PREFIX}/candidate-audits/gh-{run}'+('-routed-pilot' if stage=='pilot' else '')
+
+
+def route_selection(stage,raw=None):
+    sources=read(ROUTED)['sources']
+    pilot={k for k,s in sources.items() if s['phase']=='pilot'}
+    if stage=='pilot': return sorted(pilot)
+    followup=raw if isinstance(raw,list) else json.loads(raw or '[]')
+    limit=read(ROUTED)['planning']['max_followup_jobs']
+    require(isinstance(followup,list) and len(followup)<=limit and
+            all(isinstance(k,str) and k in sources and sources[k]['phase']=='scale' for k in followup)
+            and len(set(followup))==len(followup),'invalid routed follow-up selection')
+    return sorted(pilot|set(followup))
+
+
 def manifest(prefix,rev,token,schema):
     path=remote(f'{prefix}/candidate.json',rev,token)
     require(path.stat().st_size<=16*1024*1024,'candidate metadata over limit')
@@ -39,7 +59,7 @@ def manifest(prefix,rev,token,schema):
     return d
 
 
-def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
+def inventory(pins, rev, token, public_sha, upstream_counts, missing=None, routed_selected=None):
     require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
     bulk_waves=(('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION),
                 ('scale_tranche_run',SCALE),('practical_tranche_run',PRACTICAL_WAVE),('wiki_tranche_run',WIKI_WAVE))
@@ -55,6 +75,9 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
         recovery_sources=set(read(PLUS_RECOVERY)['sources'])
         require(recovery_sources and recovery_sources<=read(PLUS)['sources'].keys(),'recovery must replace known lanes only')
         bulk_waves+= (('practical_plus_recovery_run',PLUS_RECOVERY),)
+    if 'routed_tranche_run' in pins:
+        require(routed_selected is not None and 'practical_plus_recovery_run' in pins,'route selection or recovery pin missing')
+        bulk_waves+=(('routed_tranche_run',ROUTED),)
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
@@ -62,14 +85,15 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
     for batch,catalog in bulk_waves:
         base=f'{root}/gh-{pins[batch]}/bulk'
         for source,spec in read(catalog)['sources'].items():
-            if catalog==PLUS and source in recovery_sources:
+            if (catalog==PLUS and source in recovery_sources) or (catalog==ROUTED and source not in routed_selected):
                 continue
             prefix=f'{base}/{source}'
             from huggingface_hub.errors import EntryNotFoundError
             try:
                 d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
             except EntryNotFoundError:
-                if catalog not in (PLUS,PLUS_RECOVERY) or missing is None:
+                if (catalog not in (PLUS,PLUS_RECOVERY,ROUTED) or missing is None
+                        or ('routed_tranche_run' in pins and catalog!=ROUTED)):
                     raise
                 missing.append(source)
                 continue
@@ -126,13 +150,39 @@ class HoldoutPassages:
         return False
 
 
-def scan(db,root,stream,rev,token,exclude,floors,accepted_by_source=None):
+class RouteNearDuplicates:
+    """Conservative shared-passage sketch; supplemental, not complete near-dedup."""
+    def __init__(self,db):
+        self.db=db
+        self.db.execute('CREATE TABLE anchors (anchor INTEGER, doc INTEGER, PRIMARY KEY(anchor,doc)) WITHOUT ROWID')
+        self.doc=0
+
+    def check(self,tokens,reject):
+        if len(tokens)<100:
+            return False
+        anchors=set()
+        for start,end in zip(range(4),range(1,5)):
+            part=tokens[len(tokens)*start//4:len(tokens)*end//4]
+            sketch=min(int.from_bytes(stamp('route-near-v1',' '.join(part[i:i+8]))[:7],'big')
+                       for i in range(0,len(part)-7))
+            anchors.add(sketch)
+        if reject and len(anchors)>=3:
+            params=','.join('?' for _ in anchors)
+            if self.db.execute(f'SELECT 1 FROM anchors WHERE anchor IN ({params}) GROUP BY doc HAVING count(*)>=3 LIMIT 1',tuple(anchors)).fetchone():
+                return True
+        self.doc+=1
+        self.db.executemany('INSERT INTO anchors VALUES (?,?)', ((x,self.doc) for x in anchors))
+        return False
+
+
+def scan(db,root,stream,rev,token,exclude,floors,accepted_by_source=None,route_buckets=None):
     db.execute('CREATE TABLE hashes (digest BLOB PRIMARY KEY) WITHOUT ROWID')
     counts=defaultdict(Counter); review=defaultdict(list)
     limit=200
     passages=HoldoutPassages()
+    near=RouteNearDuplicates(db) if route_buckets else None
     # A duplicate holdout wins over a train occurrence, regardless of source order.
-    stream=sorted(stream,key=lambda item:item[3]!='holdout')
+    stream=sorted(stream,key=lambda item:(item[3]!='holdout',bool(route_buckets and Path(item[1]['path']).parent.name in route_buckets)))
     for prefix,entry,bucket,split,already_screened in stream:
         require(bucket in floors,'unknown original source bucket')
         c=counts[bucket]
@@ -151,6 +201,9 @@ def scan(db,root,stream,rev,token,exclude,floors,accepted_by_source=None):
                     passages.add(tokens)
                 elif passages.overlaps(tokens):
                     c['holdout_passage_overlap']+=1; continue
+                if near and split=='train' and bucket in route_buckets.values() and near.check(tokens,source in route_buckets):
+                    c['routed_near_duplicates']+=1
+                    continue
                 c[f'{split}_bytes']+=len(raw); c[f'{split}_records']+=1
                 if accepted_by_source is not None and source in accepted_by_source:
                     accepted_by_source[source][f'{split}_bytes']+=len(raw)
@@ -184,7 +237,8 @@ def main():
     group.add_argument('--applied-pilot-frontier-run')
     group.add_argument('--include-this-practical-plus-run',action='store_true')
     group.add_argument('--include-this-practical-plus-recovery',action='store_true')
-    a=p.parse_args()
+    group.add_argument('--routed-stage',choices=('pilot','final'))
+    p.add_argument('--routed-followup'); a=p.parse_args()
     run=os.getenv('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
     plan=read(DEFAULT); floors={s['id']:s['unique_floor'] for s in plan['sources']}; pins=read(INPUT)
@@ -195,19 +249,26 @@ def main():
     plus=a.include_this_practical_plus_run or a.include_this_practical_plus_recovery
     if plus:
         pins=practical_plus_pins(run,a.include_this_practical_plus_recovery)
+    selected=route_selection(a.routed_stage,a.routed_followup) if a.routed_stage else None
+    if selected is not None:
+        pins=routed_pins(run)
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     upstream_counts={}
     accepted_by_source={s:Counter() for s in read(APPLIED)['sources']} if a.applied_pilot_frontier_run else {}
     if plus:
         accepted_by_source={s:Counter() for s in read(PLUS)['sources']}
-    missing=[] if plus else None
-    stream=list(inventory(pins,head,token,index_sha,upstream_counts,missing))
-    require(not missing or len(missing)<len(accepted_by_source),'no new Practical+ lanes were verified')
+    if selected is not None:
+        accepted_by_source={s:Counter() for s in selected}
+    missing=[] if plus or selected is not None else None
+    stream=list(inventory(pins,head,token,index_sha,upstream_counts,missing,selected))
+    require(selected is not None or not missing or len(missing)<len(accepted_by_source),'no new Practical+ lanes were verified')
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp)
         with sqlite3.connect(root/'index.sqlite3') as db:
-            counts,review=scan(db,root,stream,head,token,exclude,floors,accepted_by_source)
+            route_sources=read(ROUTED)['sources'] if selected is not None else {}
+            route_buckets={s:route_sources[s]['bucket'] for s in selected} if selected is not None else None
+            counts,review=scan(db,root,stream,head,token,exclude,floors,accepted_by_source,route_buckets)
         review_path=root/'review-queue.jsonl'
         with review_path.open('w') as out:
             for item in review:
@@ -217,13 +278,16 @@ def main():
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
                     'applied_pilot_accepted':accepted_by_source if a.applied_pilot_frontier_run else {},
                     'practical_plus_accepted':accepted_by_source if plus else {},
-                    'missing_practical_plus_lanes':missing or [],
+                    'missing_practical_plus_lanes':(missing or []) if plus else [],
+                    'routed_selected':selected,'routed_stage':a.routed_stage,
+                    'routed_accepted':accepted_by_source if selected is not None else {},
+                    'routed_missing':missing if selected is not None else [],
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0,
                     'holdout_screen':{'normalized_english_words':True,'passage_words':HoldoutPassages.WIDTH,
                                       'holdout_stride':HoldoutPassages.STRIDE,'complete_near_duplicate_screen':False}})
         latest=revision(api.model_info(REPO,token=token).sha)
-        saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',latest,{'audit.json':stats,'review-queue.jsonl':review_path})
+        saved=publish(api,token,audit_prefix(run,a.routed_stage),latest,{'audit.json':stats,'review-queue.jsonl':review_path})
         records=sum(v.get('train_records',0) for v in counts.values())
         optimistic=sum(min(v['target_floor'],v['candidate_target_upper_bound']) for v in counts.values())
         short=sum(v['shortfall_at_least'] for v in counts.values())
@@ -236,13 +300,13 @@ def main():
             print(f'::notice title={source} retention::{counts_by_source.get("input_rows",0)} parsed; '
                   f'{counts_by_source.get("train",0)} train candidates, {counts_by_source.get("holdout",0)} holdout candidates.')
         for source,c in accepted_by_source.items():
-            print(f'::notice title={source} consolidated::{c["train_records"]} candidate train records; '
-                  f'{c["train_bytes"]} candidate train bytes after combined screening.')
+            print(f'::notice title={source} consolidated::{c.get("train_records",0)} candidate train records; '
+                  f'{c.get("train_bytes",0)} candidate train bytes after combined screening.')
         print(f'Private candidate audit and sample verified at {saved}; no corpus approved.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             out.write(f'Candidate-only audit: {records:,} unique records; at most {optimistic:,} quota-matched targets; '
                       f'at least {short:,} targets short. No approved targets.\n\n')
-            if plus:
+            if plus or selected is not None:
                 out.write(f'New verified lanes: {len(accepted_by_source)-len(missing)}/{len(accepted_by_source)}. '
                           f'Missing lanes: {", ".join(missing) or "none"}.\n\n')
             for k,v in counts.items():

@@ -123,6 +123,9 @@ def main():
             continue  # a recovery is a replacement, not a disjoint wave
         for key,cfg in read(CATALOGS[wave])['sources'].items():
             rule=cfg.get('rule',key)
+            if cfg.get('format','').startswith('route-'):
+                # The route planner tests fixed live source identities separately.
+                continue
             identity=(cfg.get('repo'),cfg.get('revision'),cfg.get('directory'),cfg.get('file_suffix'),rule,tuple(cfg.get('file_names',())),cfg.get('query'))
             positions=set(shard_window(list(range(256)),cfg))
             prior=seen.setdefault(identity,set())

@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import digest, dump, read, require
 from native_cpu import DEFAULT
-from native_cpu_candidate_audit import INPUT, bounded_lines, inventory, practical_plus_pins
+from native_cpu_candidate_audit import INPUT, audit_prefix, bounded_lines, inventory, practical_plus_pins, route_selection, routed_pins
 from native_cpu_intake import SAMPLE_BYTES
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
 
@@ -25,10 +25,10 @@ def split(sample):
     return int(sample['normalized_sha256'][:8],16)%3==0
 
 
-def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False, recovery=False):
+def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False, recovery=False, routed_stage=None):
     require(re.fullmatch('[1-9][0-9]*',run), 'invalid audited run')
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
-    prefix=f'{PREFIX}/candidate-audits/gh-{run}'
+    prefix=audit_prefix(run,routed_stage)
     p=remote(f'{prefix}/audit.json',head,token)
     require(p.stat().st_size<1024*1024,'audit metadata too large')
     audit=read(p); pins=read(INPUT)
@@ -38,11 +38,20 @@ def validate(run, include_frontier=False, applied_pilot_frontier_run=None, inclu
         pins={**pins,'frontier_tranche_run':applied_pilot_frontier_run,'applied_tranche_run':run}
     if include_practical_plus:
         pins=practical_plus_pins(run,recovery)
+    selected=None
+    if routed_stage:
+        pins=routed_pins(run)
+        require(audit['routed_stage']==routed_stage,'wrong routing checkpoint')
+        pilot=set(route_selection('pilot'))
+        selected=route_selection(routed_stage,[s for s in audit['routed_selected'] if s not in pilot])
+        require(selected==audit['routed_selected'],'routing checkpoint selection changed')
     require(audit['schema']=='ethiel.grounded-candidate-review-queue.v1' and audit['pins']==pins and
             audit['status']=='candidate-not-approved' and audit['approved_targets']==0,'wrong candidate audit')
     rev=revision(audit['private_input_revision'])
-    missing=[] if include_practical_plus else None
-    stream=list(inventory(pins,rev,token,audit['exclusion_sha256'],{},missing))
+    missing=[] if include_practical_plus or routed_stage else None
+    stream=list(inventory(pins,rev,token,audit['exclusion_sha256'],{},missing,selected))
+    if routed_stage:
+        require(missing==audit['routed_missing'],'routed inventory changed since audit')
     if include_practical_plus:
         require(missing==audit['missing_practical_plus_lanes'],'missing source selection changed since audit')
     return token,head,prefix,audit,rev,stream
@@ -116,8 +125,8 @@ def fit_native(root,binary,config,strata):
 def estimate(config,audit,strata,totals,native_counts):
     groups=defaultdict(list)
     pilot={s:{'audited_bytes':c.get('train_bytes',0),'estimated_candidate_targets':0}
-           for s,c in (audit.get('practical_plus_accepted') or audit.get('applied_pilot_accepted',{})).items()
-           if s not in audit.get('missing_practical_plus_lanes',[])}
+           for s,c in (audit.get('routed_accepted') or audit.get('practical_plus_accepted') or audit.get('applied_pilot_accepted',{})).items()
+           if s not in set(audit.get('missing_practical_plus_lanes',[])+audit.get('routed_missing',[]))}
     for bucket,weight,_,path,source in strata:
         nbytes=path.stat().st_size
         require(nbytes>0,'empty measurement stratum')
@@ -149,10 +158,11 @@ def main():
     group.add_argument('--applied-pilot-frontier-run')
     group.add_argument('--include-practical-plus',action='store_true')
     group.add_argument('--include-practical-plus-recovery',action='store_true')
+    group.add_argument('--routed-stage',choices=('pilot','final'))
     p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path); a=p.parse_args()
     config=read(DEFAULT)
     plus=a.include_practical_plus or a.include_practical_plus_recovery
-    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,plus,a.include_practical_plus_recovery)
+    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,plus,a.include_practical_plus_recovery,a.routed_stage)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp); strata,totals=candidates(root,stream,rev,head,prefix,audit,token)
         binary=a.binary.resolve(); tok,fit_bytes,vocab,fingerprint=fit_native(root,binary,config,strata)
@@ -169,12 +179,17 @@ def main():
                 'estimated_candidate_targets':sum(x['estimated_candidate_targets'] for x in rows.values()),
                 'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows,'applied_pilot':pilot if not plus else {},
                 'practical_plus':pilot if plus else {},
-                'missing_practical_plus_lanes':audit.get('missing_practical_plus_lanes',[])}
+                'missing_practical_plus_lanes':audit.get('missing_practical_plus_lanes',[]),
+                'routed_stage':a.routed_stage,'routed_estimates':pilot if a.routed_stage else {},
+                'routed_missing':audit.get('routed_missing',[]),
+                'routed_counts':{s:audit['upstream_counts'][s] for s in pilot} if a.routed_stage else {}}
         dump(a.out,result)
         print(f'::notice title=Candidate totals::{result["estimated_candidate_targets"]} total; {usable} within quota; {remaining} remaining, estimated.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
             summary.write(f'Using native BPE vocabulary {vocab:,}, estimated **{usable:,} in-quota targets**, '
                           f'**{remaining:,} remaining**. Approved targets: **0**.\n\n')
+            if a.routed_stage:
+                summary.write(f'Routed {a.routed_stage}: {len(pilot)} verified batches, {len(result["routed_missing"])} missing.\n\n')
             if plus:
                 new=sum(x['estimated_candidate_targets'] for x in pilot.values())
                 print(f'::notice title=Practical+ additional coverage::{new} screened native targets estimated from new lanes; no approval.')

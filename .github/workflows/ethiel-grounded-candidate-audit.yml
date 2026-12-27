@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   audit:
-    if: github.repository == 'nexuss0781/Ethiel'
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     steps:
