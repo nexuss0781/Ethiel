@@ -1,0 +1,199 @@
+name: Ethiel Grounded — grow screened candidate corpus
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/ethiel-grounded-bulk-candidates.yml'
+      - 'configs/ethiel-grounded-bulk-candidates.json'
+      - 'configs/ethiel-grounded-bulk-expansion.json'
+      - 'configs/ethiel-grounded-bulk-scale.json'
+      - 'configs/ethiel-grounded-bulk-practical.json'
+      - 'configs/ethiel-grounded-bulk-wiki.json'
+      - 'configs/ethiel-grounded-bulk-frontier.json'
+      - 'configs/ethiel-grounded-bulk-applied.json'
+      - 'configs/ethiel-grounded-bulk-practical-plus.json'
+      - 'configs/ethiel-grounded-bulk-practical-plus-recovery.json'
+      - 'scripts/fresh/native_cpu_practical_plus.py'
+      - 'scripts/fresh/native_cpu_applied_rules.py'
+      - 'scripts/fresh/native_cpu_frontier_rules.py'
+      - 'tests/grounded_bulk_candidates.py'
+      - 'scripts/fresh/native_cpu_bulk*.py'
+  workflow_dispatch:
+    inputs:
+      catalog:
+        type: choice
+        options: [practical-plus-recovery, practical-plus, applied, frontier, wiki, practical, scale, expansion, base]
+        default: practical-plus-recovery
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'practical-plus-recovery' }}
+  cancel-in-progress: false
+env:
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DOWNLOAD_TIMEOUT: '120'
+  HF_HUB_DISABLE_XET: '1'
+jobs:
+  plan:
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
+    runs-on: ubuntu-24.04
+    outputs:
+      sources: ${{ steps.plan.outputs.sources }}
+      catalog: ${{ steps.plan.outputs.catalog }}
+      spec: ${{ steps.plan.outputs.spec }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          CATALOG: ${{ inputs.catalog || 'practical-plus-recovery' }}
+        run: |
+          case "$CATALOG" in
+            base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
+            expansion) spec=configs/ethiel-grounded-bulk-expansion.json ;;
+            scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
+            practical) spec=configs/ethiel-grounded-bulk-practical.json ;;
+            wiki) spec=configs/ethiel-grounded-bulk-wiki.json ;;
+            practical-plus-recovery) spec=configs/ethiel-grounded-bulk-practical-plus-recovery.json ;;
+            practical-plus) spec=configs/ethiel-grounded-bulk-practical-plus.json ;;
+            applied) spec=configs/ethiel-grounded-bulk-applied.json ;;
+            frontier) spec=configs/ethiel-grounded-bulk-frontier.json ;;
+            *) exit 1 ;;
+          esac
+          python3 -B tests/grounded_bulk_candidates.py
+          printf 'catalog=%s\nspec=%s\n' "$CATALOG" "$spec" >> "$GITHUB_OUTPUT"
+          jq -ec '"sources=" + (.sources | keys | tojson)' "$spec" -r >> "$GITHUB_OUTPUT"
+  acquire:
+    needs: plan
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        source: ${{ fromJSON(needs.plan.outputs.sources) }}
+    env:
+      SOURCE: ${{ matrix.source }}
+      CATALOG: ${{ needs.plan.outputs.catalog }}
+      CATALOG_PATH: ${{ needs.plan.outputs.spec }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        run: |
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$CATALOG_PATH" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.pins.outputs.id }}
+          run-id: ${{ steps.pins.outputs.run }}
+          github-token: ${{ github.token }}
+          path: exclusions
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+          if [[ "$SOURCE" == *-govuk-plus-* || "$SOURCE" == practical-worldbank-plus-* ]]; then
+            "$RUNNER_TEMP/transport/bin/pip" -q install requests==2.32.5 beautifulsoup4==4.13.5
+          elif [[ "$SOURCE" == practical-gov-pilot-* || "$SOURCE" == practical-dotgov-plus-* ]]; then
+            "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1 tokenizers==0.21.4
+          elif [[ "$SOURCE" == reference-wikipedia-* ]]; then
+            "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1
+          fi
+      - name: Filter downloaded shards on demand without the custody credential
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_candidates.py --source "$SOURCE" --catalog "$CATALOG" \
+            --out "$RUNNER_TEMP/candidate" --exclusions exclusions/public-exclusion-sha256.txt
+      - name: Publish batch privately and verify the readback
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py --root "$RUNNER_TEMP/candidate" --catalog "$CATALOG"
+          jq -r '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish only aggregate candidate counts
+        run: |
+          jq '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
+          jq -r '"::notice title=" + .source + "::" + (.counts | tojson)' receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bulk-counts-${{ matrix.source }}
+          path: receipt.json
+          if-no-files-found: error
+          overwrite: true
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/candidate-cache" exclusions
+
+  consolidated-audit:
+    needs: [plan, acquire]
+    if: >-
+      ${{ !cancelled() && github.repository == 'nexuss0781/Ethiel' && needs.plan.result == 'success' &&
+      (needs.plan.outputs.catalog == 'practical-plus-recovery' || needs.plan.outputs.catalog == 'practical-plus' || (needs.acquire.result == 'success' &&
+      (needs.plan.outputs.catalog == 'frontier' || needs.plan.outputs.catalog == 'applied'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      CATALOG: ${{ needs.plan.outputs.catalog }}
+      CATALOG_PATH: ${{ needs.plan.outputs.spec }}
+      FRONTIER_RUN: '52079658895'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        run: |
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$CATALOG_PATH" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.pins.outputs.id }}
+          run-id: ${{ steps.pins.outputs.run }}
+          github-token: ${{ github.token }}
+          path: exclusions
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+          "$RUNNER_TEMP/transport/bin/python" -B tests/grounded_candidate_audit.py
+      - name: Screen verified lanes together against the existing corpus
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
+        run: |
+          if [[ "$CATALOG" == practical-plus-recovery ]]; then
+            audit_args=(--include-this-practical-plus-recovery)
+          elif [[ "$CATALOG" == practical-plus ]]; then
+            audit_args=(--include-this-practical-plus-run)
+          elif [[ "$CATALOG" == applied ]]; then
+            audit_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
+          else
+            audit_args=(--include-this-frontier-run)
+          fi
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
+            "${audit_args[@]}" --exclusions exclusions/public-exclusion-sha256.txt
+      - name: Measure provisional native tokens for the combined audit and new lanes
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus' || env.CATALOG == 'practical-plus-recovery'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
+        run: |
+          make -j2
+          if [[ "$CATALOG" == practical-plus-recovery ]]; then
+            estimate_args=(--include-practical-plus-recovery)
+          elif [[ "$CATALOG" == practical-plus ]]; then
+            estimate_args=(--include-practical-plus)
+          else
+            estimate_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
+          fi
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
+            --audit-run "$GITHUB_RUN_ID" "${estimate_args[@]}" \
+            --binary build/ethiel --out candidate-token-counts.json
+      - uses: actions/upload-artifact@v4
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus' || env.CATALOG == 'practical-plus-recovery'
+        with:
+          name: ${{ env.CATALOG }}-token-counts
+          path: candidate-token-counts.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/frontier-audit-cache" exclusions

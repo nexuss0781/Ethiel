@@ -1,0 +1,39 @@
+name: Ethiel Grounded — verify original Workbench candidates
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/ethiel-grounded-workbench-candidates.yml'
+      - 'scripts/fresh/native_cpu_workbench.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate and independently check original scenario states
+        run: |
+          python3 -B scripts/fresh/native_cpu_workbench.py generate --root "$RUNNER_TEMP/workbench-a"
+          python3 -B scripts/fresh/native_cpu_workbench.py generate --root "$RUNNER_TEMP/workbench-b"
+          diff -qr "$RUNNER_TEMP/workbench-a" "$RUNNER_TEMP/workbench-b"
+          rm -rf -- "$RUNNER_TEMP/workbench-b"
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Archive only as unapproved candidates and verify readback
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_CACHE: ${{ runner.temp }}/workbench-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_workbench.py publish --root "$RUNNER_TEMP/workbench-a"
+          jq -r '.families|to_entries[]|"- \(.key): \(.value) candidates"' "$RUNNER_TEMP/workbench-a/candidate.json" >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/workbench-a" "$RUNNER_TEMP/workbench-b" "$RUNNER_TEMP/workbench-cache"

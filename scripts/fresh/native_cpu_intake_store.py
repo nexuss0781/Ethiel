@@ -22,20 +22,46 @@ def precheck(api, token, prefix, rev, entries):
         require(actual==wanted,'reviewed file is missing or has the wrong size at its pinned revision')
 
 
-def main(a):
-    api,token=writer()
-    prefix=f'{PREFIX}/intake'
-    rev=revision(a.revision)
+def inventory(api, token, prefix, rev, expected=None):
     path=remote(f'{prefix}/reviewed-inputs.json',rev,token)
     require(path.stat().st_size<=16*1024*1024,'reviewed inventory exceeds metadata limit')
     cfg=read(DEFAULT); sha=digest(DEFAULT)
-    doc=validate(cfg,sha,exact(path,a.sha256))
-    require(re.fullmatch('[1-9][0-9]*',os.getenv('GITHUB_RUN_ID','')) is not None,'compiler must run in GitHub Actions')
+    inventory_sha=digest(path) if expected is None else expected
+    doc=validate(cfg,sha,exact(path,inventory_sha))
     inputs=[doc['validation_raw'],*doc['audits'].values(),*(x for bucket in doc['sources'].values() for x in bucket)]
     precheck(api,token,prefix,rev,inputs)
     for key,files in doc['sources'].items():
         require(sum(x['bytes']+1 for x in files)>=doc['target_floors'][key],
                 f'reviewed raw byte count cannot possibly meet the {key} target floor')
+    return cfg,sha,inventory_sha,doc
+
+
+def discover(api,token,prefix):
+    rev=revision(api.model_info(REPO,token=token).sha)
+    if not api.file_exists(REPO,f'{prefix}/reviewed-inputs.json',revision=rev,token=token):
+        emit(status='absent')
+        print('No reviewed inventory in private custody; no workflow was requested.')
+        return
+    _,_,inventory_sha,_=inventory(api,token,prefix,rev)
+    pass_id=f'reviewed-{inventory_sha[:24]}'
+    if api.file_exists(REPO,f'{PREFIX}/passes/{pass_id}/state.json',revision=rev,token=token):
+        emit(status='already-initialized')
+        print('The reviewed inventory already has an initialized private pass; not repacking.')
+        return
+    emit(status='reviewed',intake_revision=rev,intake_sha256=inventory_sha,pass_id=pass_id)
+
+
+def main(a):
+    require(re.fullmatch('[1-9][0-9]*',os.getenv('GITHUB_RUN_ID','')) is not None,'must run in GitHub Actions')
+    api,token=writer()
+    prefix=f'{PREFIX}/intake'
+    if a.discover:
+        require(not any((a.revision,a.sha256,a.binary)),'discovery takes no operator pins or binary')
+        discover(api,token,prefix)
+        return
+    require(a.revision and a.sha256 and a.binary,'compilation requires inventory revision, digest and native binary')
+    rev=revision(a.revision)
+    cfg,sha,_,doc=inventory(api,token,prefix,rev,a.sha256)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as td:
         root=Path(td)
         for entry in doc['audits'].values():
@@ -59,7 +85,8 @@ def main(a):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--revision',required=True); p.add_argument('--sha256',required=True); p.add_argument('--binary',type=Path,required=True)
+    p.add_argument('--discover',action='store_true')
+    p.add_argument('--revision'); p.add_argument('--sha256'); p.add_argument('--binary',type=Path)
     try:
         main(p.parse_args())
     except Exception as e:

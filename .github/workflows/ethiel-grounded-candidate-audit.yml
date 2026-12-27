@@ -1,0 +1,57 @@
+name: Ethiel Grounded — audit real candidate corpus
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/ethiel-grounded-candidate-audit.yml'
+      - 'configs/ethiel-grounded-candidate-audit-inputs.json'
+      - 'scripts/fresh/native_cpu_candidate_audit.py'
+      - 'tests/grounded_candidate_audit.py'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-grounded-candidate-audit
+  cancel-in-progress: true
+jobs:
+  audit:
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in $(jq -r 'del(.schema)[]' configs/ethiel-grounded-candidate-audit-inputs.json); do
+            [[ "$run" =~ ^[1-9][0-9]*$ ]]
+            gh run watch "$run" --exit-status --interval 15
+          done
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' configs/ethiel-grounded-bulk-candidates.json >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.pins.outputs.id }}
+          run-id: ${{ steps.pins.outputs.run }}
+          github-token: ${{ github.token }}
+          path: exclusions
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Check holdout precedence and exclusion counts offline
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B tests/grounded_candidate_audit.py
+      - name: Audit source gaps and build the private human-review queue
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
+            --exclusions exclusions/public-exclusion-sha256.txt
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate-cache" exclusions

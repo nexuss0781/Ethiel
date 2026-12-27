@@ -1,0 +1,138 @@
+{
+  "schema": "ethiel.grounded-bulk-candidates.v1",
+  "public_exclusions": {
+    "run": "51835480846",
+    "artifact_id": "17868121327",
+    "sha256": "fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735"
+  },
+  "sources": {
+    "practical-github-pilot-01": {
+      "bucket": "practical",
+      "rule": "applied-github",
+      "repo": "common-pile/github_archive_filtered",
+      "revision": "52282fe96670254bdc0d44dd718ee7a27210ee85",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 192,
+      "max_file_mib": 900
+    },
+    "practical-github-pilot-02": {
+      "bucket": "practical",
+      "rule": "applied-github",
+      "repo": "common-pile/github_archive_filtered",
+      "revision": "52282fe96670254bdc0d44dd718ee7a27210ee85",
+      "directory": "",
+      "offset": 6,
+      "files": 1,
+      "max_text_mib": 192,
+      "max_file_mib": 900
+    },
+    "practical-github-pilot-03": {
+      "bucket": "practical",
+      "rule": "applied-github",
+      "repo": "common-pile/github_archive_filtered",
+      "revision": "52282fe96670254bdc0d44dd718ee7a27210ee85",
+      "directory": "",
+      "offset": 12,
+      "files": 1,
+      "max_text_mib": 192,
+      "max_file_mib": 900
+    },
+    "practical-github-pilot-04": {
+      "bucket": "practical",
+      "rule": "applied-github",
+      "repo": "common-pile/github_archive_filtered",
+      "revision": "52282fe96670254bdc0d44dd718ee7a27210ee85",
+      "directory": "",
+      "offset": 18,
+      "files": 1,
+      "max_text_mib": 192,
+      "max_file_mib": 900
+    },
+    "practical-gov-pilot-01": {
+      "bucket": "practical",
+      "rule": "applied-gov",
+      "repo": "alea-institute/kl3m-data-govinfo-govpub",
+      "revision": "7cfbf56ab0b0bd520876efcbdd3e021283947909",
+      "directory": "data",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900,
+      "format": "parquet",
+      "path_prefix": "data/text-",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-gov-pilot-02": {
+      "bucket": "practical",
+      "rule": "applied-gov",
+      "repo": "alea-institute/kl3m-data-govinfo-govpub",
+      "revision": "7cfbf56ab0b0bd520876efcbdd3e021283947909",
+      "directory": "data",
+      "offset": 5,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900,
+      "format": "parquet",
+      "path_prefix": "data/text-",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-gov-pilot-03": {
+      "bucket": "practical",
+      "rule": "applied-gov",
+      "repo": "alea-institute/kl3m-data-govinfo-govpub",
+      "revision": "7cfbf56ab0b0bd520876efcbdd3e021283947909",
+      "directory": "data",
+      "offset": 10,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900,
+      "format": "parquet",
+      "path_prefix": "data/text-",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-doab-pilot-01": {
+      "bucket": "practical",
+      "rule": "applied-doab",
+      "repo": "common-pile/doab_filtered",
+      "revision": "defb24ca72ef6aba6ce0228b669eec06dcfbffbc",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900
+    },
+    "practical-doab-pilot-02": {
+      "bucket": "practical",
+      "rule": "applied-doab",
+      "repo": "common-pile/doab_filtered",
+      "revision": "defb24ca72ef6aba6ce0228b669eec06dcfbffbc",
+      "directory": "",
+      "offset": 2,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900
+    },
+    "practical-doab-pilot-03": {
+      "bucket": "practical",
+      "rule": "applied-doab",
+      "repo": "common-pile/doab_filtered",
+      "revision": "defb24ca72ef6aba6ce0228b669eec06dcfbffbc",
+      "directory": "",
+      "offset": 4,
+      "files": 1,
+      "max_text_mib": 160,
+      "max_file_mib": 900
+    }
+  }
+}

@@ -91,7 +91,17 @@ jobs:
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           url="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
           gh api --method DELETE "$url" --silent
-          if response=$(gh api "$url" 2>&1); then exit 1; fi
-          [[ "$response" == *"(HTTP 404)"* ]]
+          # Artifact listings can lag a successful delete briefly.
+          for attempt in {1..8}; do
+            if response=$(gh api "$url" 2>&1); then
+              sleep 2
+            elif [[ "$response" == *"(HTTP 404)"* ]]; then
+              exit 0
+            else
+              exit 1
+            fi
+          done
+          echo 'The deleted fixture is still visible.' >&2
+          exit 1
       - if: always()
         run: rm -rf -- fixture-input fixture-encrypted fixture-downloaded fixture-verified "$RUNNER_TEMP/fixture.identity"

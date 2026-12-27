@@ -1,0 +1,52 @@
+name: Audit routed corpus
+description: Screen the existing corpus and the scheduled private candidate batches
+inputs:
+  stage:
+    required: true
+    description: Pilot or final audit checkpoint
+  followup:
+    required: false
+    default: '[]'
+    description: JSON list of allowed follow-up batches
+  custody-token:
+    required: true
+    description: Private candidate custody token
+runs:
+  using: composite
+  steps:
+    - id: pins
+      shell: bash
+      run: jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' configs/ethiel-grounded-bulk-routed.json >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@v5
+      with:
+        artifact-ids: ${{ steps.pins.outputs.id }}
+        run-id: ${{ steps.pins.outputs.run }}
+        github-token: ${{ github.token }}
+        path: exclusions
+    - shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/transport"
+        "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+        "$RUNNER_TEMP/transport/bin/python" -B tests/grounded_candidate_audit.py
+        make -j2
+    - name: Verify, screen, deduplicate, and estimate native tokens
+      shell: bash
+      env:
+        HF_TOKEN: ${{ inputs.custody-token }}
+        HF_HUB_CACHE: ${{ runner.temp }}/routed-audit-cache
+        AUDIT_STAGE: ${{ inputs.stage }}
+        FOLLOWUP: ${{ inputs.followup }}
+      run: |
+        "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
+          --routed-stage "$AUDIT_STAGE" --routed-followup "$FOLLOWUP" --exclusions exclusions/public-exclusion-sha256.txt
+        "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
+          --routed-stage "$AUDIT_STAGE" --audit-run "$GITHUB_RUN_ID" --binary build/ethiel --out routed-tokens.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: routed-${{ inputs.stage }}-token-counts
+        path: routed-tokens.json
+        if-no-files-found: error
+        overwrite: true
+    - if: always()
+      shell: bash
+      run: rm -rf -- exclusions "$RUNNER_TEMP/routed-audit-cache"

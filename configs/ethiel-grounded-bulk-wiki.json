@@ -1,0 +1,43 @@
+{
+  "schema": "ethiel.grounded-bulk-candidates.v1",
+  "public_exclusions": {
+    "run": "51835480846",
+    "artifact_id": "17868121327",
+    "sha256": "fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735"
+  },
+  "sources": {
+    "wikibooks-practical-canonical": {
+      "bucket": "practical",
+      "repo": "common-pile/wikimedia",
+      "revision": "781b263a6546515543bec3968ad4743fbc152b72",
+      "directory": "",
+      "file_suffix": "_wikibooks.com.jsonl.gz",
+      "files": 6,
+      "max_text_mib": 320,
+      "rule": "wikibooks-practical",
+      "reinspect_alias": true
+    },
+    "wikibooks-quantitative-canonical": {
+      "bucket": "quantitative",
+      "repo": "common-pile/wikimedia",
+      "revision": "781b263a6546515543bec3968ad4743fbc152b72",
+      "directory": "",
+      "file_suffix": "_wikibooks.com.jsonl.gz",
+      "files": 6,
+      "max_text_mib": 320,
+      "rule": "wikibooks-quantitative",
+      "reinspect_alias": true
+    },
+    "wikivoyage-canonical": {
+      "bucket": "practical",
+      "repo": "common-pile/wikimedia",
+      "revision": "781b263a6546515543bec3968ad4743fbc152b72",
+      "directory": "",
+      "file_suffix": "_wikivoyage.com.jsonl.gz",
+      "files": 10,
+      "max_text_mib": 192,
+      "rule": "wikivoyage",
+      "reinspect_alias": true
+    }
+  }
+}

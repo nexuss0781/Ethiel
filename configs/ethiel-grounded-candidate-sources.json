@@ -1,0 +1,128 @@
+{
+  "schema": "ethiel.grounded-candidate-sources.v1",
+  "sources": [
+    {
+      "id": "opensource-guide",
+      "bucket": "practical",
+      "repo": "github/opensource.guide",
+      "revision": "2eb7fb0d1117bf25b1fb01d2b61ce2f682329d89",
+      "paths": [
+        "_articles/best-practices.md",
+        "_articles/building-community.md",
+        "_articles/finding-users.md",
+        "_articles/how-to-contribute.md",
+        "_articles/maintaining-balance-for-open-source-maintainers.md",
+        "_articles/starting-a-project.md"
+      ],
+      "licenses": [
+        "LICENSE",
+        "notices.md"
+      ]
+    },
+    {
+      "id": "scipy-tutorials",
+      "bucket": "quantitative",
+      "repo": "scipy/scipy",
+      "revision": "6e246d0b54dd55dc69232a0caae6772228a7ac25",
+      "paths": [
+        "doc/source/tutorial/integrate.rst",
+        "doc/source/tutorial/interpolate.rst",
+        "doc/source/tutorial/linalg.rst",
+        "doc/source/tutorial/optimize.rst",
+        "doc/source/tutorial/stats.rst"
+      ],
+      "licenses": [
+        "LICENSE.txt"
+      ]
+    },
+    {
+      "id": "austen-pride-and-prejudice",
+      "bucket": "narrative",
+      "repo": "standardebooks/jane-austen_pride-and-prejudice",
+      "revision": "91ffbebc833e7e4d06730afbb81a6024dc92e7cc",
+      "paths": [
+        "src/epub/text/chapter-*.xhtml"
+      ],
+      "licenses": [
+        "LICENSE.md"
+      ]
+    },
+    {
+      "id": "python-manuals",
+      "bucket": "manuals",
+      "repo": "python/cpython",
+      "revision": "60403a5409ff2c3f3b07dd2ca91a7a3e096839c7",
+      "paths": [
+        "Doc/tutorial/*.rst",
+        "Doc/howto/argparse.rst",
+        "Doc/howto/logging.rst",
+        "Doc/howto/functional.rst",
+        "Doc/howto/unicode.rst"
+      ],
+      "licenses": [
+        "LICENSE",
+        "Doc/license.rst"
+      ]
+    },
+    {
+      "id": "rust-language-book",
+      "bucket": "manuals",
+      "repo": "rust-lang/book",
+      "revision": "0dc9b6b273e51160f839868c1b8287a4e4221cec",
+      "paths": [
+        "src/ch*.md"
+      ],
+      "licenses": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "id": "numpy-array-numerics",
+      "bucket": "quantitative",
+      "repo": "numpy/numpy",
+      "revision": "fdcb378fee5e3fabda5791a37b7dd5cb9859d9d3",
+      "paths": [
+        "doc/source/user/basics.broadcasting.rst",
+        "doc/source/user/theory.broadcasting.rst",
+        "doc/source/user/c-info.ufunc-tutorial.rst",
+        "doc/source/user/how-to-partition.rst",
+        "doc/source/user/how-to-stack.rst"
+      ],
+      "licenses": [
+        "LICENSE.txt",
+        "doc/source/license.rst"
+      ]
+    },
+    {
+      "id": "flask-application-guides",
+      "bucket": "manuals",
+      "repo": "pallets/flask",
+      "revision": "49943b5a94413a530761350f04e896f76e8d620e",
+      "paths": [
+        "docs/quickstart.rst",
+        "docs/appcontext.rst",
+        "docs/blueprints.rst",
+        "docs/tutorial/*.rst"
+      ],
+      "licenses": [
+        "LICENSE.txt",
+        "docs/license.rst"
+      ]
+    },
+    {
+      "id": "requests-client-guides",
+      "bucket": "manuals",
+      "repo": "psf/requests",
+      "revision": "411597aec6a58dd07c89e27edfd3c092fc5a9cb8",
+      "paths": [
+        "docs/user/quickstart.rst",
+        "docs/user/install.rst"
+      ],
+      "licenses": [
+        "LICENSE",
+        "NOTICE"
+      ]
+    }
+  ]
+}

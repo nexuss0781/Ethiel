@@ -1,0 +1,43 @@
+{
+  "schema": "ethiel.grounded-bulk-candidates.v1",
+  "public_exclusions": {
+    "run": "51835480846",
+    "artifact_id": "17868121327",
+    "sha256": "fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735"
+  },
+  "sources": {
+    "wikivoyage": {
+      "bucket": "practical",
+      "repo": "common-pile/wikimedia",
+      "revision": "781b263a6546515543bec3968ad4743fbc152b72",
+      "directory": "",
+      "file_suffix": "_wikivoyage.com.jsonl.gz",
+      "files": 10,
+      "max_text_mib": 192
+    },
+    "libretexts": {
+      "bucket": "quantitative",
+      "repo": "common-pile/libretexts",
+      "revision": "d4ce4b1edf95888b24992db3bbb2ae8e2bf6c22f",
+      "directory": "",
+      "files": 2,
+      "max_text_mib": 160
+    },
+    "oercommons": {
+      "bucket": "practical",
+      "repo": "common-pile/oercommons",
+      "revision": "9b3305165b01bec541b6a6baaba2b5b8566dfe29",
+      "directory": "",
+      "files": 2,
+      "max_text_mib": 96
+    },
+    "govinfo-filtered": {
+      "bucket": "reference",
+      "repo": "common-pile/usgpo_filtered",
+      "revision": "b150cc22211de4d57f1b7f570097a00e65042424",
+      "directory": "",
+      "files": 4,
+      "max_text_mib": 256
+    }
+  }
+}

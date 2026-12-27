@@ -1,0 +1,47 @@
+name: Ethiel Grounded — measure candidate token coverage
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/ethiel-grounded-candidate-tokens.yml'
+      - 'scripts/fresh/native_cpu_candidate_tokens.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    if: github.repository == 'nexuss0781/Ethiel' && !contains(github.event.head_commit.message, '[routed-corpus]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      AUDIT_RUN: '52079658895'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the native tokenizer and verify the completed audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run watch "$AUDIT_RUN" --exit-status --interval 10
+          make -j2
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Measure coverage on digest-verified full sample documents
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+          HF_HUB_DISABLE_XET: '1'
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-token-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
+            --audit-run "$AUDIT_RUN" --include-frontier --binary build/ethiel --out candidate-token-counts.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-token-counts
+          path: candidate-token-counts.json
+          if-no-files-found: error
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate-token-cache"

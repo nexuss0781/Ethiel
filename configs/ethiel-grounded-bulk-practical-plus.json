@@ -1,0 +1,506 @@
+{
+  "schema": "ethiel.grounded-bulk-candidates.v1",
+  "public_exclusions": {
+    "run": "51835480846",
+    "artifact_id": "17868121327",
+    "sha256": "fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735"
+  },
+  "sources": {
+    "practical-dotgov-plus-01": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 0,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-02": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 15,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-03": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 30,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-04": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 45,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-05": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 60,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-06": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 75,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-07": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 90,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-08": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 105,
+      "files": 15,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "practical-dotgov-plus-09": {
+      "bucket": "practical",
+      "rule": "plus-dotgov",
+      "repo": "alea-institute/kl3m-data-dotgov",
+      "revision": "c7325f4847ec56077ee1f693363f90d9ae5631c0",
+      "directory": "data",
+      "offset": 120,
+      "files": 13,
+      "max_text_mib": 576,
+      "format": "parquet",
+      "path_prefix": "data/train-",
+      "max_file_mib": 2048,
+      "complete_window": true,
+      "decoded_dataset": "dotgov",
+      "decoder": {
+        "repo": "alea-institute/kl3m-004-128k-cased",
+        "revision": "363c3cef8c9f09bceb3d090c96ed1f40bcd78b55"
+      }
+    },
+    "quantitative-arxiv-plus-01": {
+      "bucket": "quantitative",
+      "rule": "plus-arxiv",
+      "repo": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52",
+      "directory": "",
+      "offset": 0,
+      "files": 2,
+      "max_text_mib": 640,
+      "max_file_mib": 900,
+      "complete_window": true
+    },
+    "quantitative-arxiv-plus-02": {
+      "bucket": "quantitative",
+      "rule": "plus-arxiv",
+      "repo": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52",
+      "directory": "",
+      "offset": 2,
+      "files": 2,
+      "max_text_mib": 640,
+      "max_file_mib": 900,
+      "complete_window": true
+    },
+    "quantitative-arxiv-plus-03": {
+      "bucket": "quantitative",
+      "rule": "plus-arxiv",
+      "repo": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52",
+      "directory": "",
+      "offset": 4,
+      "files": 2,
+      "max_text_mib": 640,
+      "max_file_mib": 900,
+      "complete_window": true
+    },
+    "quantitative-arxiv-plus-04": {
+      "bucket": "quantitative",
+      "rule": "plus-arxiv",
+      "repo": "common-pile/arxiv_papers_filtered",
+      "revision": "033cf7f53f9b348deec868c1a5a48484f3ee9e52",
+      "directory": "",
+      "offset": 6,
+      "files": 2,
+      "max_text_mib": 640,
+      "max_file_mib": 900,
+      "complete_window": true
+    },
+    "quantitative-papers-plus-01": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 60,
+      "files": 7,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 768
+    },
+    "quantitative-papers-plus-02": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 67,
+      "files": 7,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 768
+    },
+    "quantitative-papers-plus-03": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 74,
+      "files": 7,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 768
+    },
+    "quantitative-papers-plus-04": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 81,
+      "files": 7,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 768
+    },
+    "quantitative-papers-plus-05": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 88,
+      "files": 3,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 768
+    },
+    "narrative-stories-plus-1850": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1850.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1860": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1860.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1870": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1870.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1880": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1880.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1890": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1890.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1900": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1900.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1910": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1910.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1920": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1920.tar.gz"
+      ],
+      "max_file_mib": 5120,
+      "complete_window": true
+    },
+    "practical-govuk-plus-01": {
+      "bucket": "practical",
+      "rule": "plus-govuk",
+      "format": "govuk",
+      "offset": 0,
+      "files": 10,
+      "max_text_mib": 192,
+      "query": "guidance",
+      "source_policy": "https://www.gov.uk/help/reuse-govuk-content"
+    },
+    "practical-govuk-plus-02": {
+      "bucket": "practical",
+      "rule": "plus-govuk",
+      "format": "govuk",
+      "offset": 0,
+      "files": 10,
+      "max_text_mib": 192,
+      "query": "guide",
+      "source_policy": "https://www.gov.uk/help/reuse-govuk-content"
+    },
+    "practical-govuk-plus-03": {
+      "bucket": "practical",
+      "rule": "plus-govuk",
+      "format": "govuk",
+      "offset": 0,
+      "files": 10,
+      "max_text_mib": 192,
+      "query": "answer",
+      "source_policy": "https://www.gov.uk/help/reuse-govuk-content"
+    },
+    "manuals-govuk-plus-04": {
+      "bucket": "manuals",
+      "rule": "plus-govuk-manual",
+      "format": "govuk",
+      "offset": 0,
+      "files": 10,
+      "max_text_mib": 192,
+      "query": "manual_section",
+      "source_policy": "https://www.gov.uk/help/reuse-govuk-content"
+    },
+    "practical-worldbank-plus-01": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "handbook",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-02": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "school toolkit",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-03": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "household budgeting",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-04": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "transport guide",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    }
+  },
+  "planning": {
+    "additional_candidate_native_target_goal": 2250000000,
+    "combined_candidate_native_target_goal": 4200000000,
+    "approved_training_targets": 0,
+    "github_archive": "Remaining 15 shards held pending historical licensing and quality review of the Applied pilot.",
+    "frontier_run": "52079658895",
+    "applied_run": "52090581372",
+    "comparator": "HuggingFaceTB/SmolLM2-135M Base (evaluation only)"
+  }
+}
