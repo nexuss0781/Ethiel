@@ -105,7 +105,8 @@ def acquire(spec, root, fetch_archive=fetch):
                         reports.append({'upstream_path':path,'upstream_sha256':sha256(raw).hexdigest(),
                                         'text_sha256':sha256(text).hexdigest(),'bytes':len(text)})
                         out.write(text+b'\n')
-    require(set(license_paths)==set(spec['licenses']) and all(counts.values()) and reports,'pinned source documents or license files are missing')
+    missing=sorted((set(spec['licenses'])-set(license_paths)) | {p for p,count in counts.items() if not count})
+    require(not missing and reports,f'{name}: pinned documents or license files missing: {missing}')
     report=folder/'provenance.json'; dump(report,{'source':spec,'archive_sha256':archive_sha,
                                                 'upstream_license_files':license_paths,'documents':reports})
     return {'source_id':name,'bucket':bucket,'documents':len(reports),'data':fact(folder/'documents.txt',root),

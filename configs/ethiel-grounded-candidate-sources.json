@@ -95,22 +95,6 @@
       ]
     },
     {
-      "id": "pandas-data-analysis",
-      "bucket": "quantitative",
-      "repo": "pandas-dev/pandas",
-      "revision": "f6b3856d5baf960c829c804278301d07d730e34d",
-      "paths": [
-        "doc/source/user_guide/groupby.rst",
-        "doc/source/user_guide/merging.rst",
-        "doc/source/user_guide/reshaping.rst",
-        "doc/source/user_guide/timeseries.rst",
-        "doc/source/user_guide/window.rst"
-      ],
-      "licenses": [
-        "LICENSE"
-      ]
-    },
-    {
       "id": "flask-application-guides",
       "bucket": "manuals",
       "repo": "pallets/flask",
