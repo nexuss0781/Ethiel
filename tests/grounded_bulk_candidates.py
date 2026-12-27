@@ -29,8 +29,17 @@ def main():
     assert select('open-web',row)[0]['rights_evidence']
     row['metadata']['warc_url']='https://example.org/2024/01/02/article/'
     assert select('open-web',row) is None
+    row={'id':'L','metadata':{'title':'Planning a household budget','author':'Writer',
+         'url':'https://workforce.libretexts.org/Bookshelves/example/Chapter',
+         'book_url':'https://workforce.libretexts.org/Bookshelves/example',
+         'license':'https://creativecommons.org/licenses/by/4.0/'},'text':'Practice listing your household expenses.'}
+    # A publisher's chapter must remain in the same split across both collection lanes.
+    assert select('libretexts-practical',row)[3]==row['metadata']['book_url']
+    for book in map(str,range(100)):
+        assert split_holdout('libretexts-practical',book)==split_holdout('libretexts',book)
+        assert split_holdout('pressbooks-practical',book)==split_holdout('pressbooks',book)
     seen={}
-    for wave in ('base','expansion','scale'):
+    for wave in CATALOGS:
         for key,cfg in read(CATALOGS[wave])['sources'].items():
             rule=cfg.get('rule',key)
             identity=(cfg['repo'],cfg['revision'],cfg['directory'],cfg.get('file_suffix'),rule)

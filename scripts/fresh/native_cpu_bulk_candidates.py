@@ -18,7 +18,8 @@ from native_cpu import DEFAULT
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
 SCALE=ROOT/'configs/ethiel-grounded-bulk-scale.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE}
+PRACTICAL_WAVE=ROOT/'configs/ethiel-grounded-bulk-practical.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -127,6 +128,21 @@ def select(kind,row):
         group=md.get('book_url') or url.split('/chapter/',1)[0]
         if not isinstance(group,str) or not group:
             return None
+    elif kind in ('pressbooks-practical','libretexts-practical'):
+        if not OPEN_BY.fullmatch(license.strip()) or not md.get('author'):
+            return None
+        group=md.get('book_url')
+        if not isinstance(group,str) or gethost(group)!=host:
+            return None
+        if kind=='libretexts-practical' and host not in {
+                'workforce.libretexts.org','biz.libretexts.org','socialsci.libretexts.org',
+                'human.libretexts.org','geo.libretexts.org'}:
+            return None
+        subject=' '.join(str(md.get(k,'')).replace('_',' ') for k in ('subject','title'))
+        if not PRACTICAL_TITLE.search(subject) and not PRACTICAL.search(subject):
+            return None
+        if QUANT_TITLE.search(subject) or not re.search(r'\b(?:you|your|practice|process|steps|example|planning)\b',text,re.I):
+            return None
     elif kind=='wikivoyage':
         if host!='en.wikivoyage.org' or str(md.get('namespace'))!='0' or not CC_BY_SA.fullmatch(license):
             return None
@@ -228,7 +244,10 @@ def shard_window(files,spec):
 
 
 def split_holdout(rule,group):
-    lane='wikibooks' if rule.startswith('wikibooks-') else 'doab' if rule.startswith('doab-') else rule
+    if rule.startswith(('wikibooks-','doab-')):
+        lane=rule.partition('-')[0]
+    else:
+        lane=rule.removesuffix('-practical')
     return int.from_bytes(sha256((lane+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
 
 
