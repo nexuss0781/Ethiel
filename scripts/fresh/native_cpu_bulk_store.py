@@ -8,19 +8,21 @@ import time
 
 from campaign import artifact, digest, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import SPEC
+from native_cpu_bulk_candidates import CATALOGS
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, revision, writer
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--root',type=Path,required=True); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--root',type=Path,required=True)
+    p.add_argument('--catalog',choices=CATALOGS,default='base'); a=p.parse_args()
+    catalog_path=CATALOGS[a.catalog]
     run=os.environ.get('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified repository run required')
-    manifest=a.root/'candidate.json'; m=read(manifest); catalog=read(SPEC)
+    manifest=a.root/'candidate.json'; m=read(manifest); catalog=read(catalog_path)
     key=m['source_id']
     require(re.fullmatch('[a-z0-9-]+',key) and m['schema']=='ethiel.grounded-bulk-tranche.v1' and m['status']=='candidate-not-approved' and
-            m['recipe_sha256']==digest(DEFAULT) and m['source_spec_sha256']==digest(SPEC) and
+            m['recipe_sha256']==digest(DEFAULT) and m['source_spec_sha256']==digest(catalog_path) and
             m['exclusion_sha256']==catalog['public_exclusions']['sha256'] and m['source']==catalog['sources'][key], 'wrong candidate batch')
     files={'candidate.json':manifest}; expected=f'sources/{m["source"]["bucket"]}/{key}/'
     for entry in m['files']:

@@ -16,9 +16,14 @@ from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
+EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
+CC_BY_SA=re.compile(r'https?://creativecommons\.org/licenses/by-sa/4\.0/?',re.I)
+WORKED=re.compile(r'\b(?:worked example|example|solution|calculate|equation|step by step)\b',re.I)
+PRACTICAL=re.compile(r'\b(?:budgeting|household|time management|meal plan|planning a trip|gardening|workplace|personal finance|food preparation|an emergency fund|public transportation|job interview)\b',re.I)
 GOV_COLLECTIONS={'GOVPUB','GAOREPORTS','BUDGET','ERP','COMPS','GPO','ECONI','HMAN','GOVMAN','CHRG'}
 BENCH=re.compile(r'(?i)\b(?:hellaswag|winogrande|openbookqa|gsm8k|triviaqa|commonsenseqa|mmlu|ai2 reasoning challenge)\b')
 EMAIL=re.compile(r'(?i)\b[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b')
@@ -78,11 +83,30 @@ def select(kind,row):
         subject=md.get('subject')
         if not CC_BY.search(license) or not re.search(r'\b(?:math\w*|statistic\w*|physics|chemistry|engineer\w*|quantitative|accounting|economics)\b',str(subject),re.I):
             return None
-        if not re.search(r'\b(?:worked example|example|solution|calculate|equation|step by step)\b',text,re.I) or len(re.findall(r'\d+',text))<5:
+        if not WORKED.search(text) or len(re.findall(r'\d+',text))<5:
             return None
         group=md.get('book_url') or url.split('/chapter/',1)[0]
         if not isinstance(group,str) or not group:
             return None
+    elif kind=='wikivoyage':
+        if host!='en.wikivoyage.org' or str(md.get('namespace'))!='0' or not CC_BY_SA.fullmatch(license):
+            return None
+        if not re.search(r'(?im)^\s*(?:get in|get around|by train|by bus|by car|sleep)\s*$',text):
+            return None
+        # Keep subpages of a destination together; ShareAlike remains a pending review item.
+        group=url.split('/wiki/')[-1].split('/',1)[0]
+    elif kind=='libretexts':
+        if host not in {'math.libretexts.org','stats.libretexts.org','phys.libretexts.org','chem.libretexts.org','eng.libretexts.org','biz.libretexts.org'}:
+            return None
+        if not CC_BY.fullmatch(license.strip()) or not WORKED.search(text) or len(re.findall(r'\d+',text))<5:
+            return None
+        group=md.get('book_url')
+        if not isinstance(group,str) or gethost(group)!=host:
+            return None
+    elif kind=='oercommons':
+        if host not in {'oercommons.org','www.oercommons.org'} or not CC_BY.fullmatch(license.strip()) or not PRACTICAL.search(text):
+            return None
+        group=url.partition('#')[0].partition('?')[0].rstrip('/')
     elif kind=='gutenberg':
         lang=md.get('language'); title=md.get('title') or ''
         if license!='Public Domain' or lang not in ('en','eng',['en'],['eng'],['English']) or not isinstance(title,str):
@@ -135,14 +159,14 @@ def rows(path,counters):
             yield obj
 
 
-def collect(kind,root,exclusions):
+def collect(kind,root,exclusions,catalog=SPEC):
     from huggingface_hub import HfApi, hf_hub_download
-    spec=read(SPEC); s=spec['sources'][kind]; repo=s['repo']; rev=s['revision']
+    spec=read(catalog); s=spec['sources'][kind]; repo=s['repo']; rev=s['revision']
     root.mkdir()
     tree=HfApi().list_repo_tree(repo,path_in_repo=s['directory'] or None,recursive=True,
                                  revision=rev,repo_type='dataset',token=False)
     files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=768*MIB and
-                  re.search(r'\.jsonl?\.gz$',x.path)),key=lambda x:sha256(x.path.encode()).digest())
+                  re.search(r'\.jsonl?\.gz$',x.path) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
     require(files,'pinned dataset contains no bounded JSONL gzip sources')
     folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
     card=folder/'upstream-card.md'
@@ -194,7 +218,7 @@ def collect(kind,root,exclusions):
     # Empty results are diagnostic receipts, not a fabricated source shard.
     retained=[fact(p,root) for p in (text,hold,provenance,card) if p.stat().st_size]
     dump(root/'candidate.json',{'schema':'ethiel.grounded-bulk-tranche.v1','status':'candidate-not-approved',
-         'recipe_sha256':digest(DEFAULT),'source_spec_sha256':digest(SPEC),'source_id':kind,'source':s,
+         'recipe_sha256':digest(DEFAULT),'source_spec_sha256':digest(catalog),'source_id':kind,'source':s,
          'shards':records,'files':retained,'counts':counts,'exclusion_sha256':spec['public_exclusions']['sha256'],
          'limits':'Only within-source exact normalized duplicate removal and frozen public exact/8-word exclusion; not human review or source rights approval.'})
     print(json.dumps({'source':kind,'counts':counts},sort_keys=True))
@@ -203,8 +227,9 @@ def collect(kind,root,exclusions):
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--source',required=True)
     p.add_argument('--out',type=Path,required=True); p.add_argument('--exclusions',type=Path,required=True)
-    a=p.parse_args(); spec=read(SPEC)
-    collect(a.source,a.out,exclude_index(a.exclusions,spec['public_exclusions']['sha256']))
+    p.add_argument('--catalog',choices=CATALOGS,default='base')
+    a=p.parse_args(); catalog=CATALOGS[a.catalog]; spec=read(catalog)
+    collect(a.source,a.out,exclude_index(a.exclusions,spec['public_exclusions']['sha256']),catalog)
 
 
 if __name__=='__main__':
