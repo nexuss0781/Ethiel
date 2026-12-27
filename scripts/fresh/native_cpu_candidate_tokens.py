@@ -25,13 +25,15 @@ def split(sample):
     return int(sample['normalized_sha256'][:8],16)%3==0
 
 
-def validate(run):
+def validate(run, include_frontier=False):
     require(re.fullmatch('[1-9][0-9]*',run), 'invalid audited run')
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     prefix=f'{PREFIX}/candidate-audits/gh-{run}'
     p=remote(f'{prefix}/audit.json',head,token)
     require(p.stat().st_size<1024*1024,'audit metadata too large')
     audit=read(p); pins=read(INPUT)
+    if include_frontier:
+        pins={**pins,'frontier_tranche_run':run}
     require(audit['schema']=='ethiel.grounded-candidate-review-queue.v1' and audit['pins']==pins and
             audit['status']=='candidate-not-approved' and audit['approved_targets']==0,'wrong candidate audit')
     rev=revision(audit['private_input_revision'])
@@ -129,9 +131,10 @@ def estimate(config,audit,strata,totals,native_counts):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--audit-run',required=True)
+    p.add_argument('--include-frontier',action='store_true')
     p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path); a=p.parse_args()
     config=read(DEFAULT)
-    token,head,prefix,audit,rev,stream=validate(a.audit_run)
+    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp); strata,totals=candidates(root,stream,rev,head,prefix,audit,token)
         binary=a.binary.resolve(); tok,fit_bytes,vocab,fingerprint=fit_native(root,binary,config,strata)

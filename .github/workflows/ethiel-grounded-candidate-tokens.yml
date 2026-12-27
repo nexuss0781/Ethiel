@@ -11,9 +11,9 @@ jobs:
   measure:
     if: github.repository == 'nexuss0781/Ethiel'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
-      AUDIT_RUN: '52072467020'
+      AUDIT_RUN: '52079658895'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           HF_HUB_CACHE: ${{ runner.temp }}/candidate-token-cache
         run: |
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
-            --audit-run "$AUDIT_RUN" --binary build/ethiel --out candidate-token-counts.json
+            --audit-run "$AUDIT_RUN" --include-frontier --binary build/ethiel --out candidate-token-counts.json
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-token-counts
