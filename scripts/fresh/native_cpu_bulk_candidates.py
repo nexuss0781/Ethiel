@@ -21,7 +21,8 @@ CATALOGS={'base':SPEC,'expansion':EXPANSION}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
-CC_BY_SA=re.compile(r'https?://creativecommons\.org/licenses/by-sa/4\.0/?',re.I)
+OPEN_BY=re.compile(r'(?:Creative Commons - Attribution - )?https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?',re.I)
+CC_BY_SA=re.compile(r'(?:Creative Commons - Attribution Share-Alike - )?https?://creativecommons\.org/licenses/by-sa/4\.0/?',re.I)
 WORKED=re.compile(r'\b(?:worked example|example|solution|calculate|equation|step by step)\b',re.I)
 PRACTICAL=re.compile(r'\b(?:budgeting|household|time management|meal plan|planning a trip|gardening|workplace|personal finance|food preparation|an emergency fund|public transportation|job interview)\b',re.I)
 GOV_COLLECTIONS={'GOVPUB','GAOREPORTS','BUDGET','ERP','COMPS','GPO','ECONI','HMAN','GOVMAN','CHRG'}
@@ -74,11 +75,16 @@ def select(kind,row):
         if host not in ('foodista.com','www.foodista.com') or not CC_BY.search(license):
             return None
         group=url.split('?',1)[0].rstrip('/')
-    elif kind=='govinfo':
+    elif kind in ('govinfo','govinfo-filtered'):
         collection=row.get('collection') or str(sid).partition('-')[0]
         if collection not in GOV_COLLECTIONS or host not in ('www.govinfo.gov','govinfo.gov') or license!='Public Domain':
             return None
         group=str(sid).split('/',1)[0]
+        if kind=='govinfo-filtered':
+            path=urlsplit(url).path
+            if not path.startswith(f'/content/pkg/{group}/'):
+                return None
+            url='https://www.govinfo.gov'+path
     elif kind=='pressbooks':
         subject=md.get('subject')
         if not CC_BY.search(license) or not re.search(r'\b(?:math\w*|statistic\w*|physics|chemistry|engineer\w*|quantitative|accounting|economics)\b',str(subject),re.I):
@@ -91,20 +97,20 @@ def select(kind,row):
     elif kind=='wikivoyage':
         if host!='en.wikivoyage.org' or str(md.get('namespace'))!='0' or not CC_BY_SA.fullmatch(license):
             return None
-        if not re.search(r'(?im)^\s*(?:get in|get around|by train|by bus|by car|sleep)\s*$',text):
+        if not re.search(r'(?im)^\s*(?:=+\s*)?(?:get in|get around|by train|by bus|by car|sleep)(?:\s*=+)?\s*$',text):
             return None
         # Keep subpages of a destination together; ShareAlike remains a pending review item.
         group=url.split('/wiki/')[-1].split('/',1)[0]
     elif kind=='libretexts':
         if host not in {'math.libretexts.org','stats.libretexts.org','phys.libretexts.org','chem.libretexts.org','eng.libretexts.org','biz.libretexts.org'}:
             return None
-        if not CC_BY.fullmatch(license.strip()) or not WORKED.search(text) or len(re.findall(r'\d+',text))<5:
+        if not OPEN_BY.fullmatch(license.strip()) or not WORKED.search(text) or len(re.findall(r'\d+',text))<5:
             return None
         group=md.get('book_url')
         if not isinstance(group,str) or gethost(group)!=host:
             return None
     elif kind=='oercommons':
-        if host not in {'oercommons.org','www.oercommons.org'} or not CC_BY.fullmatch(license.strip()) or not PRACTICAL.search(text):
+        if host not in {'oercommons.org','www.oercommons.org'} or not OPEN_BY.fullmatch(license.strip()) or not PRACTICAL.search(text):
             return None
         group=url.partition('#')[0].partition('?')[0].rstrip('/')
     elif kind=='gutenberg':

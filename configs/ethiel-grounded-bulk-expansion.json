@@ -30,6 +30,14 @@
       "directory": "",
       "files": 2,
       "max_text_mib": 96
+    },
+    "govinfo-filtered": {
+      "bucket": "reference",
+      "repo": "common-pile/usgpo_filtered",
+      "revision": "b150cc22211de4d57f1b7f570097a00e65042424",
+      "directory": "",
+      "files": 4,
+      "max_text_mib": 256
     }
   }
 }

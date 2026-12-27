@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        source: ${{ fromJSON(inputs.catalog == 'base' && '["foodista","govinfo","pressbooks","gutenberg"]' || '["wikivoyage","libretexts","oercommons"]') }}
+        source: ${{ fromJSON(inputs.catalog == 'base' && '["foodista","govinfo","pressbooks","gutenberg"]' || '["wikivoyage","libretexts","oercommons","govinfo-filtered"]') }}
     env:
       SOURCE: ${{ matrix.source }}
       CATALOG: ${{ inputs.catalog || 'expansion' }}
