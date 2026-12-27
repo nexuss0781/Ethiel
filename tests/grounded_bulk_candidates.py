@@ -21,6 +21,10 @@ def main():
          'namespace':0,'license':'https://creativecommons.org/licenses/by-sa/4.0/'},'text':'How to prepare dinner.'}
     assert select('wikibooks-practical',row)[3]=='Cookbook'
     assert select('wikibooks-quantitative',row) is None
+    row['metadata'].update(url='https://wikibooks.com/wiki/Cookbook/Meals',wiki='wikibooks.com')
+    assert select('wikibooks-practical',row) is None
+    row['source']='wiki/dump/wikibooks.com'
+    assert select('wikibooks-practical',row)[1]=='https://en.wikibooks.org/wiki/Cookbook/Meals'
     for book in map(str,range(1000)):
         assert split_holdout('wikibooks-quantitative',book)==split_holdout('wikibooks-practical',book)
         assert split_holdout('doab-quantitative',book)==split_holdout('doab-practical',book)
@@ -44,8 +48,12 @@ def main():
             rule=cfg.get('rule',key)
             identity=(cfg['repo'],cfg['revision'],cfg['directory'],cfg.get('file_suffix'),rule)
             positions=set(shard_window(list(range(100)),cfg))
-            assert positions and not positions.intersection(seen.setdefault(identity,set())),key
-            seen[identity].update(positions)
+            prior=seen.setdefault(identity,set())
+            if wave=='wiki':
+                assert cfg['reinspect_alias'] and positions==prior,key
+            else:
+                assert positions and not positions.intersection(prior),key
+            prior.update(positions)
     print('Candidate source eligibility and disjoint shard windows passed.')
 
 

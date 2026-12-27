@@ -7,19 +7,20 @@ on:
       - 'configs/ethiel-grounded-bulk-expansion.json'
       - 'configs/ethiel-grounded-bulk-scale.json'
       - 'configs/ethiel-grounded-bulk-practical.json'
+      - 'configs/ethiel-grounded-bulk-wiki.json'
       - 'tests/grounded_bulk_candidates.py'
       - 'scripts/fresh/native_cpu_bulk*.py'
   workflow_dispatch:
     inputs:
       catalog:
         type: choice
-        options: [practical, scale, expansion, base]
-        default: practical
+        options: [wiki, practical, scale, expansion, base]
+        default: wiki
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'practical' }}
+  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'wiki' }}
   cancel-in-progress: false
 env:
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
@@ -39,13 +40,14 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          CATALOG: ${{ inputs.catalog || 'practical' }}
+          CATALOG: ${{ inputs.catalog || 'wiki' }}
         run: |
           case "$CATALOG" in
             base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
             expansion) spec=configs/ethiel-grounded-bulk-expansion.json ;;
             scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
             practical) spec=configs/ethiel-grounded-bulk-practical.json ;;
+            wiki) spec=configs/ethiel-grounded-bulk-wiki.json ;;
             *) exit 1 ;;
           esac
           python3 -B tests/grounded_bulk_candidates.py

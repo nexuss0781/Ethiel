@@ -19,7 +19,8 @@ SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
 SCALE=ROOT/'configs/ethiel-grounded-bulk-scale.json'
 PRACTICAL_WAVE=ROOT/'configs/ethiel-grounded-bulk-practical.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE}
+WIKI_WAVE=ROOT/'configs/ethiel-grounded-bulk-wiki.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -101,6 +102,16 @@ def select(kind,row):
     if not isinstance(url,str) or not url or len(url)>2500 or '\x00' in text or BENCH.search(text):
         return None
     host=gethost(url)
+    # A pinned export uses synthetic .com labels. Reconstruct the official English
+    # article URL only when all the export identity fields agree; never fetch the aliases.
+    project='wikibooks' if kind.startswith('wikibooks-') else 'wikivoyage' if kind=='wikivoyage' else ''
+    alias=f'{project}.com'
+    if project and host==alias and md.get('wiki')==alias and row.get('source')==f'wiki/dump/{alias}':
+        path=urlsplit(url).path
+        if not path.startswith('/wiki/'):
+            return None
+        md={**md,'rights_evidence':'https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use','upstream_export_url':url}
+        host=f'en.{project}.org'; url=f'https://{host}{path}'
     if kind=='open-web':
         return select_web(text,md,url,host)
     if not isinstance(license,str):
@@ -305,7 +316,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
                         audit.write(json.dumps({'upstream_shard':f.path,'upstream_id':row['id'],'group':group,'url':url,
                                  'license':license,'attribution':md.get('authors',md.get('author',row.get('author'))),
                                  'upstream_title':md.get('title',row.get('title')),'rights_evidence':md.get('rights_evidence'),
-                                 'publisher':md.get('publisher'),'warc_url':md.get('warc_url'),'warc_date':md.get('warc_date'),
+                                 'publisher':md.get('publisher'),'upstream_export_url':md.get('upstream_export_url'),'warc_url':md.get('warc_url'),'warc_date':md.get('warc_date'),
                                  'archive_record':md.get('provenance'),'piece':i,'split':'holdout' if held else 'train',
                                  'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
                     if limit:
