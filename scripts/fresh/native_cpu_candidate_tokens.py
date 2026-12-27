@@ -25,7 +25,7 @@ def split(sample):
     return int(sample['normalized_sha256'][:8],16)%3==0
 
 
-def validate(run, include_frontier=False):
+def validate(run, include_frontier=False, applied_pilot_frontier_run=None):
     require(re.fullmatch('[1-9][0-9]*',run), 'invalid audited run')
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     prefix=f'{PREFIX}/candidate-audits/gh-{run}'
@@ -34,6 +34,8 @@ def validate(run, include_frontier=False):
     audit=read(p); pins=read(INPUT)
     if include_frontier:
         pins={**pins,'frontier_tranche_run':run}
+    if applied_pilot_frontier_run:
+        pins={**pins,'frontier_tranche_run':applied_pilot_frontier_run,'applied_tranche_run':run}
     require(audit['schema']=='ethiel.grounded-candidate-review-queue.v1' and audit['pins']==pins and
             audit['status']=='candidate-not-approved' and audit['approved_targets']==0,'wrong candidate audit')
     rev=revision(audit['private_input_revision'])
@@ -70,7 +72,7 @@ def candidates(root,stream,rev,head,prefix,audit,token):
         if not measurement.stat().st_size:
             # The audit may have only one accepted row for a small source. Use it for measurement.
             calibration.replace(measurement); calibration.touch()
-        results.append((bucket,entry['bytes'],calibration,measurement))
+        results.append((bucket,entry['bytes'],calibration,measurement,Path(entry['path']).parent.name))
         print(f'Verified sample material for {bucket}.',flush=True)
     return results,totals
 
@@ -90,7 +92,7 @@ def fit_native(root,binary,config,strata):
     with joined.open('wb') as out:
         for source in config['sources']:
             name=source['id']; quota=SAMPLE_BYTES*source['share']//100
-            files=[(raw_bytes,fit) for bucket,raw_bytes,fit,_ in strata if bucket==name and fit.stat().st_size]
+            files=[(raw_bytes,fit) for bucket,raw_bytes,fit,_,_ in strata if bucket==name and fit.stat().st_size]
             weights=sum(w for w,_ in files)
             for weight,path in files:
                 used+=append_sample(path,out,quota*weight//weights)
@@ -108,12 +110,17 @@ def fit_native(root,binary,config,strata):
 
 def estimate(config,audit,strata,totals,native_counts):
     groups=defaultdict(list)
-    for bucket,weight,_,path in strata:
+    pilot={s:{'audited_bytes':c.get('train_bytes',0),'estimated_candidate_targets':0}
+           for s,c in audit.get('applied_pilot_accepted',{}).items()}
+    for bucket,weight,_,path,source in strata:
         nbytes=path.stat().st_size
         require(nbytes>0,'empty measurement stratum')
         n=native_counts(path)
         require(0<n<=nbytes,'native sample count exceeds byte bound')
         groups[bucket].append((weight,n,nbytes))
+        if source in pilot:
+            width=config['training']['targets_per_record']
+            pilot[source]['estimated_candidate_targets']=(pilot[source]['audited_bytes']*n//nbytes)//width*width
     result={}
     width=config['training']['targets_per_record']
     for source in config['sources']:
@@ -126,15 +133,17 @@ def estimate(config,audit,strata,totals,native_counts):
         result[bucket]={'goal':floor,'estimated_candidate_targets':tokens,'estimated_usable_at_quota':eligible,
                         'estimated_remaining':floor-eligible,'audited_bytes':audited,'sample_bytes':sum(b for _,_,b in pairs),
                         'sample_targets':sum(n for _,n,_ in pairs),'sampled_source_bytes':weights,'input_source_bytes':totals[bucket]}
-    return result
+    return result,pilot
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--audit-run',required=True)
-    p.add_argument('--include-frontier',action='store_true')
+    group=p.add_mutually_exclusive_group()
+    group.add_argument('--include-frontier',action='store_true')
+    group.add_argument('--applied-pilot-frontier-run')
     p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path); a=p.parse_args()
     config=read(DEFAULT)
-    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier)
+    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp); strata,totals=candidates(root,stream,rev,head,prefix,audit,token)
         binary=a.binary.resolve(); tok,fit_bytes,vocab,fingerprint=fit_native(root,binary,config,strata)
@@ -142,19 +151,24 @@ def main():
             with file.open('rb') as f:
                 out=subprocess.check_output([binary,'pretrain-lengths','--tokenizer',tok],stdin=f,env=ENV)
             return sum(map(int,out.splitlines()))
-        rows=estimate(config,audit,strata,totals,count)
+        rows,pilot=estimate(config,audit,strata,totals,count)
         usable=sum(x['estimated_usable_at_quota'] for x in rows.values())
         remaining=sum(x['estimated_remaining'] for x in rows.values())
         result={'schema':'ethiel.grounded-candidate-token-estimate.v1','audit_run':a.audit_run,
                 'method':'Native BPE; disjoint full audited document samples; source-byte-weighted extrapolation.',
                 'approved_targets':0,'provisional_vocab':vocab,'calibration_bytes':fit_bytes,'provisional_tokenizer_sha256':fingerprint,
                 'estimated_candidate_targets':sum(x['estimated_candidate_targets'] for x in rows.values()),
-                'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows}
+                'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows,'applied_pilot':pilot}
         dump(a.out,result)
         print(f'::notice title=Candidate totals::{result["estimated_candidate_targets"]} total; {usable} within quota; {remaining} remaining, estimated.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
             summary.write(f'Using native BPE vocabulary {vocab:,}, estimated **{usable:,} in-quota targets**, '
                           f'**{remaining:,} remaining**. Approved targets: **0**.\n\n')
+            for source,x in pilot.items():
+                print(f'::notice title={source} pilot estimate::{x["estimated_candidate_targets"]} screened native targets, estimated; rights approval pending.')
+                summary.write(f'- {source}: {x["estimated_candidate_targets"]:,} estimated candidate targets.\n')
+            if pilot:
+                summary.write('\n')
             summary.write('| Bucket | Estimated candidate targets | Estimated remaining |\n|---|---:|---:|\n')
             for bucket,x in rows.items():
                 print(f'::notice title={bucket} estimate::{x["estimated_candidate_targets"]} candidates; {x["estimated_remaining"]} remaining.')

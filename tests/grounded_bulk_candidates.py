@@ -60,6 +60,20 @@ def main():
          'oa_url':'https://scholar.example.org/10.3333/example','oa_license':'CCBY','s2fieldsofstudy':['Mathematics']}}
     assert select('frontier-paper',row)[3]=='10.3333/example'
     assert select('frontier-paper',{**row,'text':prose}) is None
+    body=('How to plan household gardening. This guide explains the steps to prepare the soil and check the result. '+prose)
+    gov={'id':'s3://data.kl3m.ai/documents/govinfo/GOVPUB/GOVPUB-A-PURL-LPS101105/pdf.json','text':body}
+    assert select('applied-gov',gov)[2].startswith('Unresolved original federal authorship')
+    assert select('applied-gov',{**gov,'id':gov['id'].replace('data.kl3m.ai','example.org')}) is None
+    assert select('applied-doab',{'id':'B.1','metadata':books,'text':body})[3]=='B'
+    assert all(split_holdout('applied-doab',str(i))==split_holdout('doab-quantitative',str(i)) for i in range(200))
+    row={'id':'42','created':'2020-01-02T03:04:00','metadata':{'repo':'example/docs','authors':['person'],
+         'license':'MIT','url':'https://github.com/example/docs/issues/42'},
+         'text':'The import failed because the spreadsheet used an older file format. This worked after exporting it again. '+prose}
+    assert select('applied-github',row)[3]=='example/docs'
+    assert select('applied-github',{**row,'created':'2016-01-01'}) is None
+    assert select('applied-github',{**row,'text':row['text']+' password = abcdefghijklmnopqrstuvwxyz'}) is None
+    assert select('applied-github',{**row,'metadata':{**row['metadata'],'authors':['automation[bot]']}}) is None
+    assert select('applied-github',{**row,'text':prose}) is None
     seen={}
     for wave in CATALOGS:
         for key,cfg in read(CATALOGS[wave])['sources'].items():

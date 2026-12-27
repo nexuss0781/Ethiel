@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import EXPANSION, FRONTIER, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -36,6 +36,8 @@ def inventory(pins, rev, token, public_sha, upstream_counts):
                 ('scale_tranche_run',SCALE),('practical_tranche_run',PRACTICAL_WAVE),('wiki_tranche_run',WIKI_WAVE))
     if 'frontier_tranche_run' in pins:
         bulk_waves+= (('frontier_tranche_run',FRONTIER),)
+    if 'applied_tranche_run' in pins:
+        bulk_waves+= (('applied_tranche_run',APPLIED),)
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
@@ -98,7 +100,7 @@ class HoldoutPassages:
         return False
 
 
-def scan(db,root,stream,rev,token,exclude,floors):
+def scan(db,root,stream,rev,token,exclude,floors,accepted_by_source=None):
     db.execute('CREATE TABLE hashes (digest BLOB PRIMARY KEY) WITHOUT ROWID')
     counts=defaultdict(Counter); review=defaultdict(list)
     limit=200
@@ -108,6 +110,7 @@ def scan(db,root,stream,rev,token,exclude,floors):
     for prefix,entry,bucket,split,already_screened in stream:
         require(bucket in floors,'unknown original source bucket')
         c=counts[bucket]
+        source=Path(entry['path']).parent.name
         with transient_remote(root,prefix,entry,rev,token) as path:
             for line,raw,text in bounded_lines(path):
                 tokens=words(text)
@@ -123,9 +126,11 @@ def scan(db,root,stream,rev,token,exclude,floors):
                 elif passages.overlaps(tokens):
                     c['holdout_passage_overlap']+=1; continue
                 c[f'{split}_bytes']+=len(raw); c[f'{split}_records']+=1
+                if accepted_by_source is not None and source in accepted_by_source:
+                    accepted_by_source[source][f'{split}_bytes']+=len(raw)
+                    accepted_by_source[source][f'{split}_records']+=1
                 if split=='train':
                     priority=-int.from_bytes(stamp('review',mark.hex()),'big')
-                    source=Path(entry['path']).parent.name
                     private_directory=f'{prefix}/{Path(entry["path"]).parent.as_posix()}'
                     evidence='provenance.jsonl' if already_screened else ('checks.jsonl' if source=='workbench' else 'provenance.json')
                     item=(priority,mark.hex(),{'private_path':f'{prefix}/{entry["path"]}','line':line,'bucket':bucket,
@@ -148,20 +153,26 @@ def scan(db,root,stream,rev,token,exclude,floors):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('--exclusions',type=Path,required=True)
-    p.add_argument('--include-this-frontier-run',action='store_true'); a=p.parse_args()
+    group=p.add_mutually_exclusive_group()
+    group.add_argument('--include-this-frontier-run',action='store_true')
+    group.add_argument('--applied-pilot-frontier-run')
+    a=p.parse_args()
     run=os.getenv('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
     plan=read(DEFAULT); floors={s['id']:s['unique_floor'] for s in plan['sources']}; pins=read(INPUT)
     if a.include_this_frontier_run:
         pins={**pins,'frontier_tranche_run':run}
+    if a.applied_pilot_frontier_run:
+        pins={**pins,'frontier_tranche_run':a.applied_pilot_frontier_run,'applied_tranche_run':run}
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     upstream_counts={}
+    accepted_by_source={s:Counter() for s in read(APPLIED)['sources']} if a.applied_pilot_frontier_run else {}
     stream=list(inventory(pins,head,token,index_sha,upstream_counts))
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp)
         with sqlite3.connect(root/'index.sqlite3') as db:
-            counts,review=scan(db,root,stream,head,token,exclude,floors)
+            counts,review=scan(db,root,stream,head,token,exclude,floors,accepted_by_source)
         review_path=root/'review-queue.jsonl'
         with review_path.open('w') as out:
             for item in review:
@@ -169,6 +180,7 @@ def main():
         stats=root/'audit.json'
         dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
+                    'applied_pilot_accepted':accepted_by_source,
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0,
                     'holdout_screen':{'normalized_english_words':True,'passage_words':HoldoutPassages.WIDTH,
@@ -186,6 +198,9 @@ def main():
         for source,counts_by_source in upstream_counts.items():
             print(f'::notice title={source} retention::{counts_by_source.get("input_rows",0)} parsed; '
                   f'{counts_by_source.get("train",0)} train candidates, {counts_by_source.get("holdout",0)} holdout candidates.')
+        for source,c in accepted_by_source.items():
+            print(f'::notice title={source} consolidated::{c["train_records"]} candidate train records; '
+                  f'{c["train_bytes"]} candidate train bytes after combined screening.')
         print(f'Private candidate audit and sample verified at {saved}; no corpus approved.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             out.write(f'Candidate-only audit: {records:,} unique records; at most {optimistic:,} quota-matched targets; '

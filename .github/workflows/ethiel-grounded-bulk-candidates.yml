@@ -9,6 +9,8 @@ on:
       - 'configs/ethiel-grounded-bulk-practical.json'
       - 'configs/ethiel-grounded-bulk-wiki.json'
       - 'configs/ethiel-grounded-bulk-frontier.json'
+      - 'configs/ethiel-grounded-bulk-applied.json'
+      - 'scripts/fresh/native_cpu_applied_rules.py'
       - 'scripts/fresh/native_cpu_frontier_rules.py'
       - 'tests/grounded_bulk_candidates.py'
       - 'scripts/fresh/native_cpu_bulk*.py'
@@ -16,13 +18,13 @@ on:
     inputs:
       catalog:
         type: choice
-        options: [frontier, wiki, practical, scale, expansion, base]
-        default: frontier
+        options: [applied, frontier, wiki, practical, scale, expansion, base]
+        default: applied
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'frontier' }}
+  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'applied' }}
   cancel-in-progress: false
 env:
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
@@ -42,7 +44,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          CATALOG: ${{ inputs.catalog || 'frontier' }}
+          CATALOG: ${{ inputs.catalog || 'applied' }}
         run: |
           case "$CATALOG" in
             base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
@@ -50,6 +52,7 @@ jobs:
             scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
             practical) spec=configs/ethiel-grounded-bulk-practical.json ;;
             wiki) spec=configs/ethiel-grounded-bulk-wiki.json ;;
+            applied) spec=configs/ethiel-grounded-bulk-applied.json ;;
             frontier) spec=configs/ethiel-grounded-bulk-frontier.json ;;
             *) exit 1 ;;
           esac
@@ -86,7 +89,9 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/transport"
           "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
-          if [[ "$SOURCE" == reference-wikipedia-* ]]; then
+          if [[ "$SOURCE" == practical-gov-pilot-* ]]; then
+            "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1 tokenizers==0.21.4
+          elif [[ "$SOURCE" == reference-wikipedia-* ]]; then
             "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1
           fi
       - name: Filter downloaded shards on demand without the custody credential
@@ -115,16 +120,20 @@ jobs:
 
   consolidated-audit:
     needs: [plan, acquire]
-    if: github.repository == 'nexuss0781/Ethiel' && needs.plan.outputs.catalog == 'frontier'
+    if: github.repository == 'nexuss0781/Ethiel' && (needs.plan.outputs.catalog == 'frontier' || needs.plan.outputs.catalog == 'applied')
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
+    env:
+      CATALOG: ${{ needs.plan.outputs.catalog }}
+      CATALOG_PATH: ${{ needs.plan.outputs.spec }}
+      FRONTIER_RUN: '52079658895'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - id: pins
         run: |
-          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' configs/ethiel-grounded-bulk-frontier.json >> "$GITHUB_OUTPUT"
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' "$CATALOG_PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v5
         with:
           artifact-ids: ${{ steps.pins.outputs.id }}
@@ -140,7 +149,28 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
         run: |
+          if [[ "$CATALOG" == applied ]]; then
+            audit_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
+          else
+            audit_args=(--include-this-frontier-run)
+          fi
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
-            --include-this-frontier-run --exclusions exclusions/public-exclusion-sha256.txt
+            "${audit_args[@]}" --exclusions exclusions/public-exclusion-sha256.txt
+      - name: Measure provisional native tokens for the combined audit and each pilot lane
+        if: env.CATALOG == 'applied'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
+        run: |
+          make -j2
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
+            --audit-run "$GITHUB_RUN_ID" --applied-pilot-frontier-run "$FRONTIER_RUN" \
+            --binary build/ethiel --out applied-pilot-token-counts.json
+      - uses: actions/upload-artifact@v4
+        if: env.CATALOG == 'applied'
+        with:
+          name: applied-pilot-token-counts
+          path: applied-pilot-token-counts.json
+          if-no-files-found: error
       - if: always()
         run: rm -rf -- "$RUNNER_TEMP/frontier-audit-cache" exclusions

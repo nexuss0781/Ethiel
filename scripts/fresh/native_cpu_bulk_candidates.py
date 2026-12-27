@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
+from native_cpu_applied_rules import select_applied
 from native_cpu_frontier_rules import select_frontier
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
@@ -22,7 +23,8 @@ SCALE=ROOT/'configs/ethiel-grounded-bulk-scale.json'
 PRACTICAL_WAVE=ROOT/'configs/ethiel-grounded-bulk-practical.json'
 WIKI_WAVE=ROOT/'configs/ethiel-grounded-bulk-wiki.json'
 FRONTIER=ROOT/'configs/ethiel-grounded-bulk-frontier.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER}
+APPLIED=ROOT/'configs/ethiel-grounded-bulk-applied.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -100,6 +102,8 @@ def select(kind,row):
     text=row.get('text'); sid=row.get('id')
     if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
         return None
+    if kind.startswith('applied-'):
+        return None if '\x00' in text or BENCH.search(text) else select_applied(kind,row,text,md,sid)
     if kind.startswith('frontier-'):
         return None if '\x00' in text or BENCH.search(text) else select_frontier(kind,row,text,md,sid)
     url=md.get('url'); license=md.get('license'); group=str(sid)
@@ -264,6 +268,24 @@ def parquet_rows(path,counters):
                     yield row
 
 
+def decoded_parquet_rows(path,counters,decoder):
+    from pyarrow.parquet import ParquetFile
+    with ParquetFile(path) as dataset:
+        for batch in dataset.iter_batches(batch_size=8,columns=['identifier','dataset','mime_type','tokens']):
+            for row in batch.to_pylist():
+                counters['input_rows']+=1
+                ids=row['tokens']
+                if not ids or len(ids)>400_000 or row['dataset']!='govinfo' or row['mime_type'] not in ('text/plain','text/markdown'):
+                    counters['decode_ineligible']+=1
+                    continue
+                text=decoder.decode(ids,skip_special_tokens=True)
+                if not text or len(text)>2_000_000:
+                    counters['decode_ineligible']+=1
+                    continue
+                identifier=row['identifier']
+                yield {'id':identifier,'text':text,'metadata':{'provenance':identifier}}
+
+
 def shard_window(files,spec):
     offset=spec.get('offset',0); size=spec['files']
     require(type(offset) is int and 0<=offset and type(size) is int and 1<=size<=32,'invalid source shard window')
@@ -271,7 +293,9 @@ def shard_window(files,spec):
 
 
 def split_holdout(rule,group):
-    if rule.startswith(('wikibooks-','doab-')):
+    if rule=='applied-doab':
+        lane='doab'
+    elif rule.startswith(('wikibooks-','doab-')):
         lane=rule.partition('-')[0]
     else:
         lane=rule.removesuffix('-practical')
@@ -288,7 +312,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
     require(fmt in ('gzip','parquet') and type(max_file) is int and 1<=max_file<=1024,'invalid input shard envelope')
     pattern=r'\.parquet$' if fmt=='parquet' else r'\.jsonl?\.gz$'
     files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=max_file*MIB and
-                  re.search(pattern,x.path) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
+                  re.search(pattern,x.path) and x.path.startswith(s.get('path_prefix','')) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
     files=shard_window(files,s)
     require(files,'selected window contains no bounded upstream shards')
     rule=s.get('rule',kind)
@@ -297,6 +321,11 @@ def collect(kind,root,exclusions,catalog=SPEC):
     with TemporaryDirectory(dir=root) as tmp:
         upstream=hf_hub_download(repo,'README.md',repo_type='dataset',revision=rev,token=False,cache_dir=tmp)
         shutil.copyfile(upstream,card)
+    decoder=None
+    if opts:=s.get('decoder'):
+        from tokenizers import Tokenizer
+        with TemporaryDirectory(dir=root) as tmp:
+            decoder=Tokenizer.from_file(hf_hub_download(opts['repo'],'tokenizer.json',revision=opts['revision'],token=False,cache_dir=tmp))
     seen=set(); c=Counter(); budget=s['max_text_mib']*MIB; records=[]
     text=folder/'documents.txt'; provenance=folder/'provenance.jsonl'; hold=folder/'evaluation-candidate.txt'; limit=False
     with text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
@@ -309,7 +338,9 @@ def collect(kind,root,exclusions,catalog=SPEC):
                 fetched=digest(local)
                 require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
                 records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
-                for row in (parquet_rows(local,c) if fmt=='parquet' else rows(local,c)):
+                items=(decoded_parquet_rows(local,c,decoder) if decoder is not None else
+                       parquet_rows(local,c) if fmt=='parquet' else rows(local,c))
+                for row in items:
                     item=select(rule,row)
                     if item is None:
                         c['source_rule_excluded']+=1
@@ -340,6 +371,10 @@ def collect(kind,root,exclusions,catalog=SPEC):
                                  'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
                     if limit:
                         break
+    if catalog==APPLIED:
+        c['visited_shards']=len(records)
+        c['planned_shards']=len(files)
+        c['retention_cap_reached']=int(limit)
     counts=dict(c)
     # Empty results are diagnostic receipts, not a fabricated source shard.
     retained=[fact(p,root) for p in (text,hold,provenance,card) if p.stat().st_size]

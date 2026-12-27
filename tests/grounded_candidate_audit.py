@@ -2,6 +2,7 @@
 """Offline fixture proving that candidate counts cannot promote or double-count holdout."""
 from contextlib import contextmanager
 from pathlib import Path
+from collections import Counter
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -25,9 +26,12 @@ def main():
             yield root/entry['path']
 
         stream=[('private',train,'practical','train',False),('private',holdout,'reference','holdout',False)]
+        accepted={'':Counter()}
         with patch('native_cpu_candidate_audit.transient_remote',download):
             counts,sample=scan(db,root,stream,'revision',None,{stamp('exact','benchmark sentence exactly')},
-                               {'practical':100,'reference':100,'quantitative':100})
+                               {'practical':100,'reference':100,'quantitative':100},accepted)
+        assert accepted['']['train_records']==1 and accepted['']['holdout_records']==1
+        assert accepted['']['train_bytes']==counts['practical']['train_bytes']
         assert counts['practical']['train_records']==1
         assert counts['practical']['duplicates']==2
         assert counts['practical']['public_overlap']==1
