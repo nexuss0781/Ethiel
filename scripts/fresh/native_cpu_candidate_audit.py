@@ -10,7 +10,7 @@ import re
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from campaign import ROOT, digest, dump, read, require
+from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
 from native_cpu_bulk_candidates import SPEC, exclude_index, overlap, stamp, words
 from native_cpu_run_store import publish
@@ -39,7 +39,7 @@ def inventory(pins, rev, token, public_sha):
         d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
         require(d['source_id']==source and d['source']==spec and d['exclusion_sha256']==public_sha,'incorrect bulk source identity')
         for key,split in (('evaluation-candidate.txt','holdout'),('documents.txt','train')):
-            [*choice]=[x for x in d['files'] if x['path']==f'sources/{spec["bucket"]}/{source}/{key}']
+            choice=[x for x in d['files'] if x['path']==f'sources/{spec["bucket"]}/{source}/{key}']
             require(len(choice)<=1,'duplicate source path')
             if choice:
                 yield prefix,choice[0],spec['bucket'],split,True
@@ -122,7 +122,8 @@ def main():
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0})
-        saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',head,{'audit.json':stats,'review-queue.jsonl':review_path})
+        latest=revision(api.model_info(REPO,token=token).sha)
+        saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',latest,{'audit.json':stats,'review-queue.jsonl':review_path})
         for k,v in counts.items():
             print(f'::notice title={k} candidate audit::{v.get("train_records",0)} unique candidate records, '
                   f'{v["candidate_target_upper_bound"]} train bytes, at least {v["shortfall_at_least"]} targets short.')
