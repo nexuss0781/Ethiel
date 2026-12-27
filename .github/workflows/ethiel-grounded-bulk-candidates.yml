@@ -1,0 +1,67 @@
+name: Ethiel Grounded — grow screened candidate corpus
+on:
+  push:
+    paths:
+      - '.github/workflows/ethiel-grounded-bulk-candidates.yml'
+      - 'configs/ethiel-grounded-bulk-candidates.json'
+      - 'scripts/fresh/native_cpu_bulk*.py'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-grounded-bulk-candidates
+  cancel-in-progress: false
+env:
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DISABLE_XET: '1'
+jobs:
+  acquire:
+    if: github.repository == 'nexuss0781/Ethiel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        source: [foodista, govinfo, pressbooks, gutenberg]
+    env:
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pins
+        run: |
+          jq -r '.public_exclusions | "run=\(.run)\nid=\(.artifact_id)"' configs/ethiel-grounded-bulk-candidates.json >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ steps.pins.outputs.id }}
+          run-id: ${{ steps.pins.outputs.run }}
+          github-token: ${{ github.token }}
+          path: exclusions
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - name: Filter downloaded shards on demand without the custody credential
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_candidates.py --source "$SOURCE" \
+            --out "$RUNNER_TEMP/candidate" --exclusions exclusions/public-exclusion-sha256.txt
+      - name: Publish batch privately and verify the readback
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_CACHE: ${{ runner.temp }}/candidate-cache
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_bulk_store.py --root "$RUNNER_TEMP/candidate"
+          jq -r '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish only aggregate candidate counts
+        run: jq '{source:.source_id, counts:.counts, status:.status}' "$RUNNER_TEMP/candidate/candidate.json" > receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bulk-counts-${{ matrix.source }}
+          path: receipt.json
+          if-no-files-found: error
+          overwrite: true
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/candidate-cache" exclusions

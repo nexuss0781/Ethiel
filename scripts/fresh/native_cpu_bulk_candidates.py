@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Collect selected upstream source subsets. Output is quarantined, never an intake approval."""
+import argparse
+from collections import Counter
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+from tempfile import TemporaryDirectory
+import unicodedata
+from urllib.parse import urlsplit
+
+from campaign import ROOT, digest, dump, fact, read, require
+from native_cpu import DEFAULT
+
+SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
+MIB=1024*1024
+WORD=re.compile('[a-z0-9]+')
+CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
+GOV_COLLECTIONS={'GOVPUB','GAOREPORTS','BUDGET','ERP','COMPS','GPO','ECONI','HMAN','GOVMAN','CHRG'}
+BENCH=re.compile(r'(?i)\b(?:hellaswag|winogrande|openbookqa|gsm8k|triviaqa|commonsenseqa|mmlu|ai2 reasoning challenge)\b')
+EMAIL=re.compile(r'(?i)\b[a-z0-9_.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+\b')
+US_PHONE=re.compile(r'(?<!\d)(?:\+1[-. ]?)?\(?[2-9]\d{2}\)?[-. ]\d{3}[-. ]\d{4}(?!\d)')
+
+
+def words(text):
+    return WORD.findall(unicodedata.normalize('NFKC',text).lower())
+
+
+def stamp(kind,text):
+    return sha256((kind+'|'+text).encode('ascii')).digest()
+
+
+def overlap(tokens,exclusions):
+    if len(tokens)>=3 and stamp('exact',' '.join(tokens)) in exclusions:
+        return True
+    for i in range(len(tokens)-7):
+        chunk=' '.join(tokens[i:i+8])
+        if len(chunk)>=30 and stamp('gram',chunk) in exclusions:
+            return True
+    return False
+
+
+def exclude_index(path, expected):
+    require(digest(path)==expected,'frozen public exclusion index wrong or missing')
+    with path.open() as f:
+        return {bytes.fromhex(line.strip()) for line in f if line.strip()}
+
+
+def gethost(url):
+    try:
+        return urlsplit(url if '://' in url else 'https://'+url).hostname or ''
+    except ValueError:
+        return ''
+
+
+def select(kind,row):
+    md=row.get('metadata')
+    text=row.get('text'); sid=row.get('id')
+    if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
+        return None
+    url=md.get('url'); license=md.get('license'); group=str(sid)
+    if not isinstance(license,str) or not isinstance(url,str) or not url or len(url)>2500:
+        return None
+    host=gethost(url)
+    if kind=='foodista':
+        if host not in ('foodista.com','www.foodista.com') or not CC_BY.search(license):
+            return None
+        group=url.split('?',1)[0].rstrip('/')
+    elif kind=='govinfo':
+        collection=row.get('collection') or str(sid).partition('-')[0]
+        if collection not in GOV_COLLECTIONS or host not in ('www.govinfo.gov','govinfo.gov') or license!='Public Domain':
+            return None
+        group=str(sid).split('/',1)[0]
+    elif kind=='pressbooks':
+        subject=md.get('subject')
+        if not CC_BY.search(license) or not re.search(r'\b(?:math\w*|statistic\w*|physics|chemistry|engineer\w*|quantitative|accounting|economics)\b',str(subject),re.I):
+            return None
+        if not re.search(r'\b(?:worked example|example|solution|calculate|equation|step by step)\b',text,re.I) or len(re.findall(r'\d+',text))<5:
+            return None
+        group=md.get('book_url') or url.split('/chapter/',1)[0]
+        if not isinstance(group,str) or not group:
+            return None
+    elif kind=='gutenberg':
+        lang=md.get('language'); title=md.get('title') or ''
+        if license!='Public Domain' or lang not in ('en','eng',['en'],['eng'],['English']) or not isinstance(title,str):
+            return None
+        if re.search(r'\b(?:dictionary|index|encyclopedia|bibliograph\w*|textbook|sermons|catalog\w*)\b',title,re.I):
+            return None
+        if not re.search(r'(?im)^\s*(?:chapter|book|act)\s+(?:[ivxlcdm]+\b|\d+\b|one\b)',text[:160_000]):
+            return None
+    else:
+        raise ValueError('unknown source rule')
+    if BENCH.search(text) or '\x00' in text:
+        return None
+    return md,url,license,group,text
+
+
+def chunks(text, target=64*1024):
+    # Keep paragraphs when present and bound single lines even in flat inputs.
+    text=unicodedata.normalize('NFKC',text)
+    text=EMAIL.sub('[email removed]',text); text=US_PHONE.sub('[phone removed]',text)
+    buf=[]; used=0
+    for block in re.split(r'\n\s*\n',text):
+        remaining=' '.join(block.split())
+        while remaining:
+            if len(remaining)<=target:
+                part,remaining=remaining,''
+            else:
+                cut=remaining.rfind(' ',0,target)
+                if cut<target//2:
+                    cut=target
+                part,remaining=remaining[:cut],remaining[cut:].lstrip()
+            if buf and used+len(part)+1>target:
+                yield ' '.join(buf)
+                buf=[]; used=0
+            buf.append(part); used+=len(part)+1
+    if buf:
+        yield ' '.join(buf)
+
+
+def rows(path,counters):
+    with gzip.open(path,'rb') as f:
+        while raw:=f.readline(32*MIB+1):
+            if len(raw)>32*MIB:
+                while raw and not raw.endswith(b'\n'):
+                    raw=f.readline(MIB)
+                counters['oversize_input_rows']+=1
+                continue
+            counters['input_rows']+=1
+            obj=json.loads(raw)
+            require(isinstance(obj,dict),'invalid pinned source row')
+            yield obj
+
+
+def collect(kind,root,exclusions):
+    from huggingface_hub import HfApi, hf_hub_download
+    spec=read(SPEC); s=spec['sources'][kind]; repo=s['repo']; rev=s['revision']
+    root.mkdir()
+    tree=HfApi().list_repo_tree(repo,path_in_repo=s['directory'] or None,recursive=True,
+                                 revision=rev,repo_type='dataset',token=False)
+    files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=768*MIB and
+                  re.search(r'\.jsonl?\.gz$',x.path)),key=lambda x:sha256(x.path.encode()).digest())
+    require(files,'pinned dataset contains no bounded JSONL gzip sources')
+    folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
+    card=folder/'upstream-card.md'
+    with TemporaryDirectory(dir=root) as tmp:
+        upstream=hf_hub_download(repo,'README.md',repo_type='dataset',revision=rev,token=False,cache_dir=tmp)
+        shutil.copyfile(upstream,card)
+    seen=set(); c=Counter(); budget=s['max_text_mib']*MIB; records=[]
+    text=folder/'documents.txt'; provenance=folder/'provenance.jsonl'; hold=folder/'evaluation-candidate.txt'; limit=False
+    with text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
+        for f in files[:s['files']]:
+            if limit:
+                break
+            with TemporaryDirectory(dir=root) as tmp:
+                local=Path(hf_hub_download(repo,f.path,repo_type='dataset',revision=rev,token=False,cache_dir=tmp))
+                claimed=getattr(f.lfs,'sha256',None)
+                fetched=digest(local)
+                require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
+                records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
+                for row in rows(local,c):
+                    item=select(kind,row)
+                    if item is None:
+                        c['source_rule_excluded']+=1
+                        continue
+                    md,url,license,group,body=item
+                    # Group before selecting train versus proposed prose holdout; never score benchmarks here.
+                    held=int.from_bytes(sha256((kind+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
+                    for i, piece in enumerate(chunks(body)):
+                        terms=words(piece)
+                        if len(terms)<60:
+                            c['short']+=1; continue
+                        fingerprint=stamp('doc',' '.join(terms))
+                        if fingerprint in seen:
+                            c['exact_duplicate']+=1; continue
+                        seen.add(fingerprint)
+                        if overlap(terms,exclusions):
+                            c['public_benchmark_overlap']+=1; continue
+                        raw=piece.encode('utf-8')+b'\n'
+                        if c['retained_bytes']+len(raw)>budget:
+                            limit=True; break
+                        file=evaltext if held else train; file.write(raw)
+                        c['retained_bytes']+=len(raw); c['holdout' if held else 'train']+=1
+                        audit.write(json.dumps({'upstream_shard':f.path,'upstream_id':row['id'],'group':group,'url':url,
+                                 'license':license,'attribution':md.get('authors',md.get('author',row.get('author'))),
+                                 'upstream_title':md.get('title',row.get('title')),'piece':i,'split':'holdout' if held else 'train',
+                                 'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
+                    if limit:
+                        break
+    counts=dict(c)
+    # Empty results are diagnostic receipts, not a fabricated source shard.
+    retained=[fact(p,root) for p in (text,hold,provenance,card) if p.stat().st_size]
+    dump(root/'candidate.json',{'schema':'ethiel.grounded-bulk-tranche.v1','status':'candidate-not-approved',
+         'recipe_sha256':digest(DEFAULT),'source_spec_sha256':digest(SPEC),'source_id':kind,'source':s,
+         'shards':records,'files':retained,'counts':counts,'exclusion_sha256':spec['public_exclusions']['sha256'],
+         'limits':'Only within-source exact normalized duplicate removal and frozen public exact/8-word exclusion; not human review or source rights approval.'})
+    print(json.dumps({'source':kind,'counts':counts},sort_keys=True))
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--source',required=True)
+    p.add_argument('--out',type=Path,required=True); p.add_argument('--exclusions',type=Path,required=True)
+    a=p.parse_args(); spec=read(SPEC)
+    collect(a.source,a.out,exclude_index(a.exclusions,spec['public_exclusions']['sha256']))
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except Exception as e:
+        status=getattr(getattr(e,'response',None),'status_code',None)
+        message=str(e) if type(e) is ValueError and '://' not in str(e) else type(e).__name__
+        raise SystemExit(f'Bulk candidate acquisition failed: {message}'+(f' (HTTP {status})' if status else '')) from None
