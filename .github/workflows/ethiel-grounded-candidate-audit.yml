@@ -12,7 +12,7 @@ permissions:
   contents: read
 concurrency:
   group: ethiel-grounded-candidate-audit
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   audit:
     if: github.repository == 'nexuss0781/Ethiel'

@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import EXPANSION, PRACTICAL_WAVE, SCALE, SPEC, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import EXPANSION, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -33,7 +33,7 @@ def manifest(prefix,rev,token,schema):
 def inventory(pins, rev, token, public_sha, upstream_counts):
     require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
     bulk_waves=(('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION),
-                ('scale_tranche_run',SCALE),('practical_tranche_run',PRACTICAL_WAVE))
+                ('scale_tranche_run',SCALE),('practical_tranche_run',PRACTICAL_WAVE),('wiki_tranche_run',WIKI_WAVE))
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
