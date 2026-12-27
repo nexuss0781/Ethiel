@@ -4,7 +4,8 @@ on:
     paths:
       - '.github/workflows/ethiel-grounded-candidate-acquisition.yml'
       - 'configs/ethiel-grounded-candidate-sources.json'
-      - 'scripts/fresh/native_cpu_candidate*.py'
+      - 'scripts/fresh/native_cpu_candidates.py'
+      - 'scripts/fresh/native_cpu_candidate_store.py'
   workflow_dispatch:
 permissions:
   contents: read

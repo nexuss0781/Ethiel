@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/fresh'))
-from native_cpu_candidate_audit import bounded_lines, fact, scan, stamp
+from native_cpu_candidate_audit import HoldoutPassages, bounded_lines, fact, scan, stamp
 
 
 def main():
@@ -42,6 +42,10 @@ def main():
             pass
         else:
             raise AssertionError('unframed source was accepted')
+    words=[f'word{i}' for i in range(150)]
+    passages=HoldoutPassages(); passages.add(words)
+    assert passages.overlaps(['a','different','prefix']+words[1:64]+['different','suffix'])
+    assert not passages.overlaps(words[1:38]+['different']+words[60:96])
     print('Candidate audit fixture passed')
 
 

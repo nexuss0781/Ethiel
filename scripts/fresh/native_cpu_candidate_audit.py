@@ -66,10 +66,36 @@ def bounded_lines(path):
             yield line,raw,raw.decode('utf-8').rstrip('\n')
 
 
+class HoldoutPassages:
+    """Find repeated long passages even when source chunk boundaries differ."""
+    WIDTH=48
+    STRIDE=16
+
+    def __init__(self):
+        self.passages=defaultdict(set)
+
+    def add(self,words):
+        # A 63-word contiguous repeat must cover one complete 48-word sample.
+        for i in range(0,len(words)-self.WIDTH+1,self.STRIDE):
+            prefix=(words[i],words[i+1],words[i+2])
+            self.passages[prefix].add(stamp('held-passage',' '.join(words[i:i+self.WIDTH])))
+
+    def overlaps(self,words):
+        if not self.passages:
+            return False
+        width=self.WIDTH
+        for i in range(len(words)-width+1):
+            matches=self.passages.get((words[i],words[i+1],words[i+2]))
+            if matches and stamp('held-passage',' '.join(words[i:i+width])) in matches:
+                return True
+        return False
+
+
 def scan(db,root,stream,rev,token,exclude,floors):
     db.execute('CREATE TABLE hashes (digest BLOB PRIMARY KEY) WITHOUT ROWID')
     counts=defaultdict(Counter); review=defaultdict(list)
     limit=200
+    passages=HoldoutPassages()
     # A duplicate holdout wins over a train occurrence, regardless of source order.
     stream=sorted(stream,key=lambda item:item[3]!='holdout')
     for prefix,entry,bucket,split,already_screened in stream:
@@ -85,6 +111,10 @@ def scan(db,root,stream,rev,token,exclude,floors):
                     c['public_overlap']+=1; continue
                 if not db.execute('INSERT OR IGNORE INTO hashes VALUES (?)',(mark,)).rowcount:
                     c['duplicates']+=1; continue
+                if split=='holdout':
+                    passages.add(tokens)
+                elif passages.overlaps(tokens):
+                    c['holdout_passage_overlap']+=1; continue
                 c[f'{split}_bytes']+=len(raw); c[f'{split}_records']+=1
                 if split=='train':
                     priority=-int.from_bytes(stamp('review',mark.hex()),'big')
@@ -130,7 +160,9 @@ def main():
         dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
-                    'rights_review_complete':False,'approved_targets':0})
+                    'rights_review_complete':False,'approved_targets':0,
+                    'holdout_screen':{'normalized_english_words':True,'passage_words':HoldoutPassages.WIDTH,
+                                      'holdout_stride':HoldoutPassages.STRIDE,'complete_near_duplicate_screen':False}})
         latest=revision(api.model_info(REPO,token=token).sha)
         saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',latest,{'audit.json':stats,'review-queue.jsonl':review_path})
         for k,v in counts.items():
