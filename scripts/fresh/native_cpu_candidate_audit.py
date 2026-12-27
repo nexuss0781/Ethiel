@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
 from native_cpu_bulk_candidates import EXPANSION, SPEC, exclude_index, overlap, stamp, words
+from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
 
@@ -49,6 +50,7 @@ def inventory(pins, rev, token, public_sha, upstream_counts):
                     yield prefix,choice[0],spec['bucket'],split,True
     small=f'{root}/gh-{pins["github_tranche_run"]}'
     d=manifest(small,rev,token,'ethiel.grounded-candidate-tranche.v1')
+    require(d['source_specs_sha256']==digest(GITHUB_SOURCES),'wrong pinned GitHub source catalogue')
     for item in d['entries']:
         yield small,item['data'],item['bucket'],'train',False
     workbench=f'{root}/gh-{pins["workbench_tranche_run"]}/workbench'
