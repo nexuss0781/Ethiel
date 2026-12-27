@@ -25,7 +25,7 @@ def split(sample):
     return int(sample['normalized_sha256'][:8],16)%3==0
 
 
-def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False):
+def validate(run, include_frontier=False, applied_pilot_frontier_run=None, include_practical_plus=False, recovery=False):
     require(re.fullmatch('[1-9][0-9]*',run), 'invalid audited run')
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     prefix=f'{PREFIX}/candidate-audits/gh-{run}'
@@ -37,7 +37,7 @@ def validate(run, include_frontier=False, applied_pilot_frontier_run=None, inclu
     if applied_pilot_frontier_run:
         pins={**pins,'frontier_tranche_run':applied_pilot_frontier_run,'applied_tranche_run':run}
     if include_practical_plus:
-        pins=practical_plus_pins(run)
+        pins=practical_plus_pins(run,recovery)
     require(audit['schema']=='ethiel.grounded-candidate-review-queue.v1' and audit['pins']==pins and
             audit['status']=='candidate-not-approved' and audit['approved_targets']==0,'wrong candidate audit')
     rev=revision(audit['private_input_revision'])
@@ -148,9 +148,11 @@ def main():
     group.add_argument('--include-frontier',action='store_true')
     group.add_argument('--applied-pilot-frontier-run')
     group.add_argument('--include-practical-plus',action='store_true')
+    group.add_argument('--include-practical-plus-recovery',action='store_true')
     p.add_argument('--binary',required=True,type=Path);p.add_argument('--out',required=True,type=Path); a=p.parse_args()
     config=read(DEFAULT)
-    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,a.include_practical_plus)
+    plus=a.include_practical_plus or a.include_practical_plus_recovery
+    token,head,prefix,audit,rev,stream=validate(a.audit_run,a.include_frontier,a.applied_pilot_frontier_run,plus,a.include_practical_plus_recovery)
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp); strata,totals=candidates(root,stream,rev,head,prefix,audit,token)
         binary=a.binary.resolve(); tok,fit_bytes,vocab,fingerprint=fit_native(root,binary,config,strata)
@@ -165,15 +167,15 @@ def main():
                 'method':'Native BPE; disjoint full audited document samples; source-byte-weighted extrapolation.',
                 'approved_targets':0,'provisional_vocab':vocab,'calibration_bytes':fit_bytes,'provisional_tokenizer_sha256':fingerprint,
                 'estimated_candidate_targets':sum(x['estimated_candidate_targets'] for x in rows.values()),
-                'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows,'applied_pilot':pilot if not a.include_practical_plus else {},
-                'practical_plus':pilot if a.include_practical_plus else {},
+                'estimated_usable_at_quota':usable,'estimated_remaining':remaining,'buckets':rows,'applied_pilot':pilot if not plus else {},
+                'practical_plus':pilot if plus else {},
                 'missing_practical_plus_lanes':audit.get('missing_practical_plus_lanes',[])}
         dump(a.out,result)
         print(f'::notice title=Candidate totals::{result["estimated_candidate_targets"]} total; {usable} within quota; {remaining} remaining, estimated.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
             summary.write(f'Using native BPE vocabulary {vocab:,}, estimated **{usable:,} in-quota targets**, '
                           f'**{remaining:,} remaining**. Approved targets: **0**.\n\n')
-            if a.include_practical_plus:
+            if plus:
                 new=sum(x['estimated_candidate_targets'] for x in pilot.values())
                 print(f'::notice title=Practical+ additional coverage::{new} screened native targets estimated from new lanes; no approval.')
                 summary.write(f'New Practical+ lanes: **{new:,}** estimated screened targets. '

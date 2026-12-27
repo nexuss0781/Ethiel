@@ -11,6 +11,7 @@ on:
       - 'configs/ethiel-grounded-bulk-frontier.json'
       - 'configs/ethiel-grounded-bulk-applied.json'
       - 'configs/ethiel-grounded-bulk-practical-plus.json'
+      - 'configs/ethiel-grounded-bulk-practical-plus-recovery.json'
       - 'scripts/fresh/native_cpu_practical_plus.py'
       - 'scripts/fresh/native_cpu_applied_rules.py'
       - 'scripts/fresh/native_cpu_frontier_rules.py'
@@ -20,13 +21,13 @@ on:
     inputs:
       catalog:
         type: choice
-        options: [practical-plus, applied, frontier, wiki, practical, scale, expansion, base]
-        default: practical-plus
+        options: [practical-plus-recovery, practical-plus, applied, frontier, wiki, practical, scale, expansion, base]
+        default: practical-plus-recovery
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'practical-plus' }}
+  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'practical-plus-recovery' }}
   cancel-in-progress: false
 env:
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
@@ -47,7 +48,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          CATALOG: ${{ inputs.catalog || 'practical-plus' }}
+          CATALOG: ${{ inputs.catalog || 'practical-plus-recovery' }}
         run: |
           case "$CATALOG" in
             base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
@@ -55,6 +56,7 @@ jobs:
             scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
             practical) spec=configs/ethiel-grounded-bulk-practical.json ;;
             wiki) spec=configs/ethiel-grounded-bulk-wiki.json ;;
+            practical-plus-recovery) spec=configs/ethiel-grounded-bulk-practical-plus-recovery.json ;;
             practical-plus) spec=configs/ethiel-grounded-bulk-practical-plus.json ;;
             applied) spec=configs/ethiel-grounded-bulk-applied.json ;;
             frontier) spec=configs/ethiel-grounded-bulk-frontier.json ;;
@@ -128,7 +130,7 @@ jobs:
     needs: [plan, acquire]
     if: >-
       ${{ !cancelled() && github.repository == 'nexuss0781/Ethiel' && needs.plan.result == 'success' &&
-      (needs.plan.outputs.catalog == 'practical-plus' || (needs.acquire.result == 'success' &&
+      (needs.plan.outputs.catalog == 'practical-plus-recovery' || needs.plan.outputs.catalog == 'practical-plus' || (needs.acquire.result == 'success' &&
       (needs.plan.outputs.catalog == 'frontier' || needs.plan.outputs.catalog == 'applied'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -158,7 +160,9 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
         run: |
-          if [[ "$CATALOG" == practical-plus ]]; then
+          if [[ "$CATALOG" == practical-plus-recovery ]]; then
+            audit_args=(--include-this-practical-plus-recovery)
+          elif [[ "$CATALOG" == practical-plus ]]; then
             audit_args=(--include-this-practical-plus-run)
           elif [[ "$CATALOG" == applied ]]; then
             audit_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
@@ -168,13 +172,15 @@ jobs:
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
             "${audit_args[@]}" --exclusions exclusions/public-exclusion-sha256.txt
       - name: Measure provisional native tokens for the combined audit and new lanes
-        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus'
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus' || env.CATALOG == 'practical-plus-recovery'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
         run: |
           make -j2
-          if [[ "$CATALOG" == practical-plus ]]; then
+          if [[ "$CATALOG" == practical-plus-recovery ]]; then
+            estimate_args=(--include-practical-plus-recovery)
+          elif [[ "$CATALOG" == practical-plus ]]; then
             estimate_args=(--include-practical-plus)
           else
             estimate_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
@@ -183,7 +189,7 @@ jobs:
             --audit-run "$GITHUB_RUN_ID" "${estimate_args[@]}" \
             --binary build/ethiel --out candidate-token-counts.json
       - uses: actions/upload-artifact@v4
-        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus'
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus' || env.CATALOG == 'practical-plus-recovery'
         with:
           name: ${{ env.CATALOG }}-token-counts
           path: candidate-token-counts.json

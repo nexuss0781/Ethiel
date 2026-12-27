@@ -1,0 +1,122 @@
+{
+  "schema": "ethiel.grounded-bulk-candidates.v1",
+  "public_exclusions": {
+    "run": "51835480846",
+    "artifact_id": "17868121327",
+    "sha256": "fd36784be5eeaeafef7b2a96ee19d2ada525b857dc1bb4d82b71d631bc398735"
+  },
+  "sources": {
+    "quantitative-papers-plus-05": {
+      "bucket": "quantitative",
+      "rule": "frontier-paper",
+      "repo": "common-pile/peS2o_filtered",
+      "revision": "297747513bfb0ff1fbf61ddad3b03319d0f04597",
+      "directory": "",
+      "offset": 88,
+      "files": 3,
+      "max_text_mib": 384,
+      "format": "gzip",
+      "max_file_mib": 1024,
+      "legacy_file_mib": 768,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1900": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1900.tar.gz"
+      ],
+      "max_file_mib": 8192,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1910": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1910.tar.gz"
+      ],
+      "max_file_mib": 8192,
+      "complete_window": true
+    },
+    "narrative-stories-plus-1920": {
+      "bucket": "narrative",
+      "rule": "plus-stories",
+      "repo": "dell-research-harvard/AmericanStories",
+      "revision": "77e27fa69c4788dfaad1c9efd8a226d5a32d3e9a",
+      "directory": "",
+      "offset": 0,
+      "files": 1,
+      "max_text_mib": 384,
+      "format": "stories",
+      "file_names": [
+        "faro_1920.tar.gz"
+      ],
+      "max_file_mib": 8192,
+      "complete_window": true
+    },
+    "practical-worldbank-plus-01": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "handbook",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-02": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "school toolkit",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-03": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "household budgeting",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    },
+    "practical-worldbank-plus-04": {
+      "bucket": "practical",
+      "rule": "plus-worldbank",
+      "format": "worldbank",
+      "offset": 0,
+      "files": 7,
+      "max_text_mib": 288,
+      "query": "transport guide",
+      "source_policy": "https://www.worldbank.org/en/access-to-information/open-access-policy"
+    }
+  },
+  "planning": {
+    "additional_candidate_native_target_goal": 2250000000,
+    "combined_candidate_native_target_goal": 4200000000,
+    "approved_training_targets": 0,
+    "github_archive": "Remaining 15 shards held pending historical licensing and quality review of the Applied pilot.",
+    "frontier_run": "52079658895",
+    "applied_run": "52090581372",
+    "comparator": "HuggingFaceTB/SmolLM2-135M Base (evaluation only)",
+    "practical_plus_run": "52100958636"
+  }
+}

@@ -157,6 +157,18 @@ def stories_rows(path,counters):
                     'author':article.get('byline'),'publisher':issue.get('title'),'date':date,'lccn':lccn,'provenance':member.name}}
 
 
+def worldbank_text_url(locator,sid):
+    """Resolve the legacy WDS text link to the first-party static download endpoint."""
+    p=parsed(locator)
+    if (not p or p.hostname not in {'documents.worldbank.org','documents1.worldbank.org'}
+            or not isinstance(sid,str) or not re.fullmatch(r'[0-9]{10,25}',sid)):
+        return None
+    match=re.fullmatch(r'/curated/en/'+sid+r'/(?:text|txt)/([A-Za-z0-9_.%-]{1,240}\.txt)',p.path)
+    if not match or not re.fullmatch(r'[A-Za-z0-9_. -]{1,240}\.txt',unquote(match[1])):
+        return None
+    return f'https://documents1.worldbank.org/curated/en/{sid}/txt/{match[1]}'
+
+
 def public_rows(spec,counters,receipts):
     """Retrieve bounded public API material, retaining response digests but no raw public artifact."""
     from hashlib import sha256
@@ -176,7 +188,11 @@ def public_rows(spec,counters,receipts):
         def read_url(url, cap):
             for _ in range(4):
                 p=parsed(url)
-                if not p or p.scheme!='https' or p.hostname not in hosts or p.port not in (443,None):
+                try:
+                    allowed=p and p.hostname in hosts and p.port in (443,None)
+                except ValueError:
+                    allowed=False
+                if not allowed or p.scheme!='https':
                     counters['out_of_scope_urls']+=1
                     return None
                 if mode=='govuk':
@@ -191,7 +207,17 @@ def public_rows(spec,counters,receipts):
                     with response:
                         if response.status_code in (301,302,303,307,308) and response.headers.get('Location'):
                             new=urljoin(url,response.headers['Location'])
+                            # Some legacy first-party links redirect to their HTTP spelling.
+                            # Upgrade only an allowlisted, credential-free, default-port endpoint.
+                            target=parsed(new)
+                            if mode=='worldbank' and target and target.hostname in hosts and target.scheme=='http':
+                                try:
+                                    if target.port in (None,80):
+                                        new=target._replace(scheme='https',netloc=target.hostname).geturl()
+                                except ValueError:
+                                    pass
                             if new==url:
+                                counters['redirect_loops']+=1
                                 return None
                             url=new
                             break
@@ -296,11 +322,12 @@ def public_rows(spec,counters,receipts):
                           'publisher':attribution,'warc_date':obj.get('public_updated_at'),'provenance':address}
                     sid=content_id
                 else:
-                    locator=hit.get('txturl'); sid=hit.get('guid'); p=parsed(locator)
-                    if not isinstance(sid,str) or not re.fullmatch(r'[0-9]{10,25}',sid) or not p or p.hostname not in hosts or not p.path.endswith('.txt') or sid in seen:
+                    sid=hit.get('guid'); locator=worldbank_text_url(hit.get('txturl'),sid)
+                    if not locator or sid in seen:
+                        counters['unusable_text_links']+=1
                         continue
                     seen.add(sid)
-                    got=read_url(p._replace(scheme='https',query='',fragment='').geturl(),2*1024*1024)
+                    got=read_url(locator,2*1024*1024)
                     if got is None:
                         counters['document_fetch_failures']+=1
                         continue

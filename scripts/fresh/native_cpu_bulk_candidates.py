@@ -26,7 +26,8 @@ WIKI_WAVE=ROOT/'configs/ethiel-grounded-bulk-wiki.json'
 FRONTIER=ROOT/'configs/ethiel-grounded-bulk-frontier.json'
 APPLIED=ROOT/'configs/ethiel-grounded-bulk-applied.json'
 PLUS=ROOT/'configs/ethiel-grounded-bulk-practical-plus.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS}
+PLUS_RECOVERY=ROOT/'configs/ethiel-grounded-bulk-practical-plus-recovery.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS,'practical-plus-recovery':PLUS_RECOVERY}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -315,11 +316,19 @@ def split_holdout(rule,group):
     return int.from_bytes(sha256((lane+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
 
 
+def recovery_tail(files,s):
+    # Keep the old order and skip all shards assigned to successful old windows.
+    bound=s['legacy_file_mib']*MIB
+    old=[f for f in files if f.size<=bound]
+    tail=old[s['offset']:]+[f for f in files if f.size>bound]
+    return tail[:s['files']]
+
+
 def hf_shards(s,root,card):
     from huggingface_hub import HfApi, hf_hub_download
     repo=s['repo']; rev=s['revision']; fmt=s.get('format','gzip')
     max_file=s.get('max_file_mib',768)
-    require(fmt in ('gzip','parquet','stories') and type(max_file) is int and 1<=max_file<=5120,'invalid input shard envelope')
+    require(fmt in ('gzip','parquet','stories') and type(max_file) is int and 1<=max_file<=(8192 if fmt=='stories' else 5120),'invalid input shard envelope')
     tree=HfApi().list_repo_tree(repo,path_in_repo=s['directory'] or None,recursive=True,
                                  revision=rev,repo_type='dataset',token=False)
     pattern={'parquet':r'\.parquet$','gzip':r'\.jsonl?\.gz$','stories':r'^faro_\d{4}\.tar\.gz$'}[fmt]
@@ -329,7 +338,7 @@ def hf_shards(s,root,card):
                   and (names is None or x.path in names)),key=lambda x:sha256(x.path.encode()).digest())
     if s.get('omit_offsets'):
         files=[f for n,f in enumerate(files) if n not in s['omit_offsets']]
-    files=shard_window(files,s)
+    files=recovery_tail(files,s) if s.get('legacy_file_mib') else shard_window(files,s)
     require(files and (not s.get('complete_window') or len(files)==s['files']),'selected window missing bounded upstream shards')
     with TemporaryDirectory(dir=root) as tmp:
         upstream=hf_hub_download(repo,'README.md',repo_type='dataset',revision=rev,token=False,cache_dir=tmp)
@@ -339,14 +348,27 @@ def hf_shards(s,root,card):
 
 def hf_rows(s,root,files,counters,records):
     from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import HfHubHTTPError, LocalEntryNotFoundError
+    from requests import RequestException
+    from time import sleep
     repo=s['repo']; rev=s['revision']; fmt=s.get('format','gzip'); decoder=None
     if opts:=s.get('decoder'):
         from tokenizers import Tokenizer
         with TemporaryDirectory(dir=root) as tmp:
             decoder=Tokenizer.from_file(hf_hub_download(opts['repo'],'tokenizer.json',revision=opts['revision'],token=False,cache_dir=tmp))
     for f in files:
+        require(shutil.disk_usage(root).free>=f.size+1024*MIB,'insufficient runner disk for pinned input shard')
         with TemporaryDirectory(dir=root) as tmp:
-            local=Path(hf_hub_download(repo,f.path,repo_type='dataset',revision=rev,token=False,cache_dir=tmp))
+            for attempt in range(3):
+                try:
+                    local=Path(hf_hub_download(repo,f.path,repo_type='dataset',revision=rev,token=False,cache_dir=tmp))
+                    break
+                except (HfHubHTTPError, LocalEntryNotFoundError, RequestException) as e:
+                    status=getattr(getattr(e,'response',None),'status_code',None)
+                    if attempt==2 or status not in (None,408,429,500,502,503,504):
+                        raise
+                    counters['shard_download_retries']+=1
+                    sleep(3*(attempt+1))
             claimed=getattr(getattr(f,'lfs',None),'sha256',None)
             fetched=digest(local)
             require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
@@ -407,7 +429,7 @@ def collect(kind,root,exclusions,catalog=SPEC):
                          'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
             if limit:
                 break
-    if catalog in (APPLIED,PLUS):
+    if catalog in (APPLIED,PLUS,PLUS_RECOVERY):
         if live:
             c['planned_pages']=s['files']
         else:
@@ -438,4 +460,5 @@ if __name__=='__main__':
     except Exception as e:
         status=getattr(getattr(e,'response',None),'status_code',None)
         message=str(e) if type(e) is ValueError and '://' not in str(e) else type(e).__name__
+        print(f'::error title=Bulk candidate acquisition::{message}',flush=True)
         raise SystemExit(f'Bulk candidate acquisition failed: {message}'+(f' (HTTP {status})' if status else '')) from None

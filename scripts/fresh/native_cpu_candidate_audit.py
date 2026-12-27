@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PLUS_RECOVERY, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -21,10 +21,13 @@ from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, w
 INPUT=ROOT/'configs/ethiel-grounded-candidate-audit-inputs.json'
 
 
-def practical_plus_pins(run):
-    plan=read(PLUS)['planning']
-    return {**read(INPUT),'frontier_tranche_run':plan['frontier_run'],
-            'applied_tranche_run':plan['applied_run'],'practical_plus_tranche_run':run}
+def practical_plus_pins(run, recovery=False):
+    plan=read(PLUS_RECOVERY if recovery else PLUS)['planning']
+    pins={**read(INPUT),'frontier_tranche_run':plan['frontier_run'],
+          'applied_tranche_run':plan['applied_run'],'practical_plus_tranche_run':run}
+    if recovery:
+        pins.update(practical_plus_tranche_run=plan['practical_plus_run'],practical_plus_recovery_run=run)
+    return pins
 
 
 def manifest(prefix,rev,token,schema):
@@ -46,6 +49,12 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
         bulk_waves+= (('applied_tranche_run',APPLIED),)
     if 'practical_plus_tranche_run' in pins:
         bulk_waves+= (('practical_plus_tranche_run',PLUS),)
+    recovery_sources=set()
+    if 'practical_plus_recovery_run' in pins:
+        require('practical_plus_tranche_run' in pins,'recovery requires the original corpus')
+        recovery_sources=set(read(PLUS_RECOVERY)['sources'])
+        require(recovery_sources and recovery_sources<=read(PLUS)['sources'].keys(),'recovery must replace known lanes only')
+        bulk_waves+= (('practical_plus_recovery_run',PLUS_RECOVERY),)
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
@@ -53,12 +62,14 @@ def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
     for batch,catalog in bulk_waves:
         base=f'{root}/gh-{pins[batch]}/bulk'
         for source,spec in read(catalog)['sources'].items():
+            if catalog==PLUS and source in recovery_sources:
+                continue
             prefix=f'{base}/{source}'
             from huggingface_hub.errors import EntryNotFoundError
             try:
                 d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
             except EntryNotFoundError:
-                if catalog!=PLUS or missing is None:
+                if catalog not in (PLUS,PLUS_RECOVERY) or missing is None:
                     raise
                 missing.append(source)
                 continue
@@ -172,6 +183,7 @@ def main():
     group.add_argument('--include-this-frontier-run',action='store_true')
     group.add_argument('--applied-pilot-frontier-run')
     group.add_argument('--include-this-practical-plus-run',action='store_true')
+    group.add_argument('--include-this-practical-plus-recovery',action='store_true')
     a=p.parse_args()
     run=os.getenv('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
@@ -180,15 +192,16 @@ def main():
         pins={**pins,'frontier_tranche_run':run}
     if a.applied_pilot_frontier_run:
         pins={**pins,'frontier_tranche_run':a.applied_pilot_frontier_run,'applied_tranche_run':run}
-    if a.include_this_practical_plus_run:
-        pins=practical_plus_pins(run)
+    plus=a.include_this_practical_plus_run or a.include_this_practical_plus_recovery
+    if plus:
+        pins=practical_plus_pins(run,a.include_this_practical_plus_recovery)
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     upstream_counts={}
     accepted_by_source={s:Counter() for s in read(APPLIED)['sources']} if a.applied_pilot_frontier_run else {}
-    if a.include_this_practical_plus_run:
+    if plus:
         accepted_by_source={s:Counter() for s in read(PLUS)['sources']}
-    missing=[] if a.include_this_practical_plus_run else None
+    missing=[] if plus else None
     stream=list(inventory(pins,head,token,index_sha,upstream_counts,missing))
     require(not missing or len(missing)<len(accepted_by_source),'no new Practical+ lanes were verified')
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
@@ -203,7 +216,7 @@ def main():
         dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
                     'applied_pilot_accepted':accepted_by_source if a.applied_pilot_frontier_run else {},
-                    'practical_plus_accepted':accepted_by_source if a.include_this_practical_plus_run else {},
+                    'practical_plus_accepted':accepted_by_source if plus else {},
                     'missing_practical_plus_lanes':missing or [],
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0,
@@ -229,7 +242,7 @@ def main():
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             out.write(f'Candidate-only audit: {records:,} unique records; at most {optimistic:,} quota-matched targets; '
                       f'at least {short:,} targets short. No approved targets.\n\n')
-            if a.include_this_practical_plus_run:
+            if plus:
                 out.write(f'New verified lanes: {len(accepted_by_source)-len(missing)}/{len(accepted_by_source)}. '
                           f'Missing lanes: {", ".join(missing) or "none"}.\n\n')
             for k,v in counts.items():

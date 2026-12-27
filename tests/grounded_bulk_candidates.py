@@ -6,12 +6,13 @@ import json
 from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/fresh'))
-from native_cpu_bulk_candidates import CATALOGS, select, shard_window, split_holdout
+from native_cpu_bulk_candidates import CATALOGS, MIB, recovery_tail, select, shard_window, split_holdout
 from campaign import read
-from native_cpu_practical_plus import dotgov_row, stories_rows
+from native_cpu_practical_plus import dotgov_row, stories_rows, worldbank_text_url
 
 
 def main():
@@ -103,8 +104,23 @@ def main():
         [article]=list(stories_rows(path,c))
         assert c['input_rows']==1 and select('plus-stories',article)[3]=='sn12345678:1920-03'
         assert select('plus-stories',{**article,'metadata':{**article['metadata'],'date':'1940-03-04'}}) is None
+    guid='543761492970653971'
+    direct=f'https://documents1.worldbank.org/curated/en/{guid}/txt/multi-page.txt'
+    assert worldbank_text_url(f'http://documents.worldbank.org/curated/en/{guid}/text/multi-page.txt',guid)==direct
+    assert worldbank_text_url(direct,guid)==direct
+    assert worldbank_text_url(direct,'999999999999999999') is None
+    assert worldbank_text_url(direct.replace('documents1.worldbank.org','example.org'),guid) is None
+    assert worldbank_text_url(direct.replace('multi-page.txt','..%2Fpayload.txt'),guid) is None
+    reserve=[SimpleNamespace(size=i*MIB,path=str(i)) for i in (765,790,766,768,850,760)]
+    assert [f.path for f in recovery_tail(reserve,{'legacy_file_mib':768,'offset':3,'files':3})]==['760','790','850']
+    recovery=read(CATALOGS['practical-plus-recovery'])['sources']
+    previous=read(CATALOGS['practical-plus'])['sources']
+    assert len(recovery)==8 and all(previous[name]['rule']==cfg['rule'] for name,cfg in recovery.items())
+    assert all(cfg['max_file_mib']==8192 for cfg in recovery.values() if cfg['format']=='stories')
     seen={}
     for wave in CATALOGS:
+        if wave=='practical-plus-recovery':
+            continue  # a recovery is a replacement, not a disjoint wave
         for key,cfg in read(CATALOGS[wave])['sources'].items():
             rule=cfg.get('rule',key)
             identity=(cfg.get('repo'),cfg.get('revision'),cfg.get('directory'),cfg.get('file_suffix'),rule,tuple(cfg.get('file_names',())),cfg.get('query'))
