@@ -41,7 +41,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/transport"
           "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
       - name: Check holdout precedence and exclusion counts offline
-        run: "$RUNNER_TEMP/transport/bin/python" -B tests/grounded_candidate_audit.py
+        run: |
+          "$RUNNER_TEMP/transport/bin/python" -B tests/grounded_candidate_audit.py
       - name: Audit source gaps and build the private human-review queue
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
