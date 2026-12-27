@@ -16,6 +16,7 @@ from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
 from native_cpu_applied_rules import select_applied
 from native_cpu_frontier_rules import select_frontier
+from native_cpu_practical_plus import dotgov_row, public_rows, select_plus, stories_rows
 
 SPEC=ROOT/'configs/ethiel-grounded-bulk-candidates.json'
 EXPANSION=ROOT/'configs/ethiel-grounded-bulk-expansion.json'
@@ -24,7 +25,8 @@ PRACTICAL_WAVE=ROOT/'configs/ethiel-grounded-bulk-practical.json'
 WIKI_WAVE=ROOT/'configs/ethiel-grounded-bulk-wiki.json'
 FRONTIER=ROOT/'configs/ethiel-grounded-bulk-frontier.json'
 APPLIED=ROOT/'configs/ethiel-grounded-bulk-applied.json'
-CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED}
+PLUS=ROOT/'configs/ethiel-grounded-bulk-practical-plus.json'
+CATALOGS={'base':SPEC,'expansion':EXPANSION,'scale':SCALE,'practical':PRACTICAL_WAVE,'wiki':WIKI_WAVE,'frontier':FRONTIER,'applied':APPLIED,'practical-plus':PLUS}
 MIB=1024*1024
 WORD=re.compile('[a-z0-9]+')
 CC_BY=re.compile(r'https?://creativecommons\.org/licenses/by/(?:2\.0|2\.5|3\.0|4\.0)/?(?:\s|$)',re.I)
@@ -102,6 +104,8 @@ def select(kind,row):
     text=row.get('text'); sid=row.get('id')
     if not isinstance(md,dict) or not isinstance(text,str) or not isinstance(sid,(int,str)):
         return None
+    if kind.startswith('plus-'):
+        return None if '\x00' in text or BENCH.search(text) else select_plus(kind,row,text,md,sid)
     if kind.startswith('applied-'):
         return None if '\x00' in text or BENCH.search(text) else select_applied(kind,row,text,md,sid)
     if kind.startswith('frontier-'):
@@ -268,14 +272,20 @@ def parquet_rows(path,counters):
                     yield row
 
 
-def decoded_parquet_rows(path,counters,decoder):
+def decoded_parquet_rows(path,counters,decoder,source='govinfo'):
     from pyarrow.parquet import ParquetFile
     with ParquetFile(path) as dataset:
-        for batch in dataset.iter_batches(batch_size=8,columns=['identifier','dataset','mime_type','tokens']):
+        cols=['identifier','dataset','mime_type','tokens']
+        if source=='dotgov':
+            cols+=['region_fallback','text_source']
+        for batch in dataset.iter_batches(batch_size=8,columns=cols):
             for row in batch.to_pylist():
                 counters['input_rows']+=1
                 ids=row['tokens']
-                if not ids or len(ids)>400_000 or row['dataset']!='govinfo' or row['mime_type'] not in ('text/plain','text/markdown'):
+                if not ids or len(ids)>400_000 or row['dataset']!=source or row['mime_type'] not in ('text/plain','text/markdown'):
+                    counters['decode_ineligible']+=1
+                    continue
+                if source=='dotgov' and (not dotgov_row(row['identifier'],'') or (row['text_source']!='v1' and row['region_fallback']=='body')):
                     counters['decode_ineligible']+=1
                     continue
                 text=decoder.decode(ids,skip_special_tokens=True)
@@ -283,7 +293,8 @@ def decoded_parquet_rows(path,counters,decoder):
                     counters['decode_ineligible']+=1
                     continue
                 identifier=row['identifier']
-                yield {'id':identifier,'text':text,'metadata':{'provenance':identifier}}
+                yield (dotgov_row(identifier,text) if source=='dotgov' else
+                       {'id':identifier,'text':text,'metadata':{'provenance':identifier}})
 
 
 def shard_window(files,spec):
@@ -293,7 +304,9 @@ def shard_window(files,spec):
 
 
 def split_holdout(rule,group):
-    if rule=='applied-doab':
+    if rule in ('plus-govuk','plus-govuk-manual'):
+        lane='govuk'
+    elif rule=='applied-doab':
         lane='doab'
     elif rule.startswith(('wikibooks-','doab-')):
         lane=rule.partition('-')[0]
@@ -302,78 +315,104 @@ def split_holdout(rule,group):
     return int.from_bytes(sha256((lane+':holdout-v1:'+group).encode()).digest()[:4],'big')%100==0
 
 
-def collect(kind,root,exclusions,catalog=SPEC):
+def hf_shards(s,root,card):
     from huggingface_hub import HfApi, hf_hub_download
-    spec=read(catalog); s=spec['sources'][kind]; repo=s['repo']; rev=s['revision']
-    root.mkdir()
+    repo=s['repo']; rev=s['revision']; fmt=s.get('format','gzip')
+    max_file=s.get('max_file_mib',768)
+    require(fmt in ('gzip','parquet','stories') and type(max_file) is int and 1<=max_file<=5120,'invalid input shard envelope')
     tree=HfApi().list_repo_tree(repo,path_in_repo=s['directory'] or None,recursive=True,
                                  revision=rev,repo_type='dataset',token=False)
-    fmt=s.get('format','gzip'); max_file=s.get('max_file_mib',768)
-    require(fmt in ('gzip','parquet') and type(max_file) is int and 1<=max_file<=1024,'invalid input shard envelope')
-    pattern=r'\.parquet$' if fmt=='parquet' else r'\.jsonl?\.gz$'
+    pattern={'parquet':r'\.parquet$','gzip':r'\.jsonl?\.gz$','stories':r'^faro_\d{4}\.tar\.gz$'}[fmt]
+    names=s.get('file_names')
     files=sorted((x for x in tree if hasattr(x,'size') and 0<x.size<=max_file*MIB and
-                  re.search(pattern,x.path) and x.path.startswith(s.get('path_prefix','')) and x.path.endswith(s.get('file_suffix',''))),key=lambda x:sha256(x.path.encode()).digest())
+                  re.search(pattern,x.path) and x.path.startswith(s.get('path_prefix','')) and x.path.endswith(s.get('file_suffix',''))
+                  and (names is None or x.path in names)),key=lambda x:sha256(x.path.encode()).digest())
+    if s.get('omit_offsets'):
+        files=[f for n,f in enumerate(files) if n not in s['omit_offsets']]
     files=shard_window(files,s)
-    require(files,'selected window contains no bounded upstream shards')
-    rule=s.get('rule',kind)
-    folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
-    card=folder/'upstream-card.md'
+    require(files and (not s.get('complete_window') or len(files)==s['files']),'selected window missing bounded upstream shards')
     with TemporaryDirectory(dir=root) as tmp:
         upstream=hf_hub_download(repo,'README.md',repo_type='dataset',revision=rev,token=False,cache_dir=tmp)
         shutil.copyfile(upstream,card)
-    decoder=None
+    return files
+
+
+def hf_rows(s,root,files,counters,records):
+    from huggingface_hub import hf_hub_download
+    repo=s['repo']; rev=s['revision']; fmt=s.get('format','gzip'); decoder=None
     if opts:=s.get('decoder'):
         from tokenizers import Tokenizer
         with TemporaryDirectory(dir=root) as tmp:
             decoder=Tokenizer.from_file(hf_hub_download(opts['repo'],'tokenizer.json',revision=opts['revision'],token=False,cache_dir=tmp))
+    for f in files:
+        with TemporaryDirectory(dir=root) as tmp:
+            local=Path(hf_hub_download(repo,f.path,repo_type='dataset',revision=rev,token=False,cache_dir=tmp))
+            claimed=getattr(getattr(f,'lfs',None),'sha256',None)
+            fetched=digest(local)
+            require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
+            records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
+            items=(decoded_parquet_rows(local,counters,decoder,s.get('decoded_dataset','govinfo')) if decoder is not None else
+                   parquet_rows(local,counters) if fmt=='parquet' else
+                   stories_rows(local,counters) if fmt=='stories' else rows(local,counters))
+            for row in items:
+                yield f.path,row
+            counters['fully_read_shards']+=1
+
+
+def collect(kind,root,exclusions,catalog=SPEC):
+    spec=read(catalog); s=spec['sources'][kind]
+    rule=s.get('rule',kind)
+    folder=root/'sources'/s['bucket']/kind; folder.mkdir(parents=True)
+    card=folder/'upstream-card.md'
     seen=set(); c=Counter(); budget=s['max_text_mib']*MIB; records=[]
     text=folder/'documents.txt'; provenance=folder/'provenance.jsonl'; hold=folder/'evaluation-candidate.txt'; limit=False
-    with text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
-        for f in files:
+    live=s.get('format') in ('govuk','worldbank')
+    if live:
+        files=[]
+        card.write_text('Live publisher snapshot. Captured response hashes are in candidate.json.\n'+s['source_policy']+'\n')
+        items=public_rows(s,c,records)
+    else:
+        files=hf_shards(s,root,card)
+        items=hf_rows(s,root,files,c,records)
+    from contextlib import closing
+    with closing(items), text.open('wb') as train, hold.open('wb') as evaltext, provenance.open('w') as audit:
+        for upstream_path,row in items:
+            item=select(rule,row)
+            if item is None:
+                c['source_rule_excluded']+=1
+                continue
+            md,url,license,group,body=item
+            # Group before selecting train versus proposed prose holdout; never score benchmarks here.
+            held=split_holdout(rule,group)
+            for i, piece in enumerate(chunks(body)):
+                terms=words(piece)
+                if len(terms)<60:
+                    c['short']+=1; continue
+                fingerprint=stamp('doc',' '.join(terms))
+                if fingerprint in seen:
+                    c['exact_duplicate']+=1; continue
+                seen.add(fingerprint)
+                if overlap(terms,exclusions):
+                    c['public_benchmark_overlap']+=1; continue
+                raw=piece.encode('utf-8')+b'\n'
+                if c['retained_bytes']+len(raw)>budget:
+                    limit=True; break
+                file=evaltext if held else train; file.write(raw)
+                c['retained_bytes']+=len(raw); c['holdout' if held else 'train']+=1
+                audit.write(json.dumps({'upstream_shard':upstream_path,'upstream_id':row['id'],'group':group,'url':url,
+                         'license':license,'attribution':md.get('authors',md.get('author',row.get('author'))),
+                         'upstream_title':md.get('title',row.get('title')),'rights_evidence':md.get('rights_evidence'),
+                         'publisher':md.get('publisher'),'upstream_export_url':md.get('upstream_export_url'),'warc_url':md.get('warc_url'),'warc_date':md.get('warc_date'),
+                         'archive_record':md.get('provenance'),'piece':i,'split':'holdout' if held else 'train',
+                         'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
             if limit:
                 break
-            with TemporaryDirectory(dir=root) as tmp:
-                local=Path(hf_hub_download(repo,f.path,repo_type='dataset',revision=rev,token=False,cache_dir=tmp))
-                claimed=getattr(f.lfs,'sha256',None)
-                fetched=digest(local)
-                require(local.stat().st_size==f.size and (not claimed or claimed==fetched),'pinned source shard drift')
-                records.append({'path':f.path,'sha256':fetched,'bytes':f.size})
-                items=(decoded_parquet_rows(local,c,decoder) if decoder is not None else
-                       parquet_rows(local,c) if fmt=='parquet' else rows(local,c))
-                for row in items:
-                    item=select(rule,row)
-                    if item is None:
-                        c['source_rule_excluded']+=1
-                        continue
-                    md,url,license,group,body=item
-                    # Group before selecting train versus proposed prose holdout; never score benchmarks here.
-                    held=split_holdout(rule,group)
-                    for i, piece in enumerate(chunks(body)):
-                        terms=words(piece)
-                        if len(terms)<60:
-                            c['short']+=1; continue
-                        fingerprint=stamp('doc',' '.join(terms))
-                        if fingerprint in seen:
-                            c['exact_duplicate']+=1; continue
-                        seen.add(fingerprint)
-                        if overlap(terms,exclusions):
-                            c['public_benchmark_overlap']+=1; continue
-                        raw=piece.encode('utf-8')+b'\n'
-                        if c['retained_bytes']+len(raw)>budget:
-                            limit=True; break
-                        file=evaltext if held else train; file.write(raw)
-                        c['retained_bytes']+=len(raw); c['holdout' if held else 'train']+=1
-                        audit.write(json.dumps({'upstream_shard':f.path,'upstream_id':row['id'],'group':group,'url':url,
-                                 'license':license,'attribution':md.get('authors',md.get('author',row.get('author'))),
-                                 'upstream_title':md.get('title',row.get('title')),'rights_evidence':md.get('rights_evidence'),
-                                 'publisher':md.get('publisher'),'upstream_export_url':md.get('upstream_export_url'),'warc_url':md.get('warc_url'),'warc_date':md.get('warc_date'),
-                                 'archive_record':md.get('provenance'),'piece':i,'split':'holdout' if held else 'train',
-                                 'normalized_sha256':fingerprint.hex(),'text_sha256':sha256(raw[:-1]).hexdigest()},ensure_ascii=False)+'\n')
-                    if limit:
-                        break
-    if catalog==APPLIED:
-        c['visited_shards']=len(records)
-        c['planned_shards']=len(files)
+    if catalog in (APPLIED,PLUS):
+        if live:
+            c['planned_pages']=s['files']
+        else:
+            c['visited_shards']=len(records)
+            c['planned_shards']=len(files)
         c['retention_cap_reached']=int(limit)
     counts=dict(c)
     # Empty results are diagnostic receipts, not a fabricated source shard.

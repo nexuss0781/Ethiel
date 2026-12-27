@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Spaced shard planning and source eligibility regression checks."""
+from collections import Counter
+from io import BytesIO
+import json
 from pathlib import Path
+import tarfile
+from tempfile import TemporaryDirectory
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts/fresh'))
 from native_cpu_bulk_candidates import CATALOGS, select, shard_window, split_holdout
 from campaign import read
+from native_cpu_practical_plus import dotgov_row, stories_rows
 
 
 def main():
@@ -74,12 +80,35 @@ def main():
     assert select('applied-github',{**row,'text':row['text']+' password = abcdefghijklmnopqrstuvwxyz'}) is None
     assert select('applied-github',{**row,'metadata':{**row['metadata'],'authors':['automation[bot]']}}) is None
     assert select('applied-github',{**row,'text':prose}) is None
+    public=('Saving energy at home. You can use this guide to check the insulation. '+prose.replace('Gardening','Home maintenance'))
+    fed=dotgov_row('s3://data.kl3m.ai/documents/dotgov/www.energy.gov/guidance/saving-energy.json',public)
+    assert select('plus-dotgov',fed)[2].startswith('Unresolved first-party')
+    assert dotgov_row('s3://data.kl3m.ai/documents/dotgov/www.energy.gov/news/story.json',public) is None
+    assert dotgov_row('s3://data.kl3m.ai/documents/dotgov/us-agencies.example.gov/home.json',public) is None
+    govuk={'id':'guide1','text':public,'metadata':{'content_id':'guide1','url':'https://www.gov.uk/guidance/saving-energy'}}
+    assert select('plus-govuk',govuk) and select('plus-govuk-manual',govuk) is None
+    govuk['metadata']['url']='https://www.gov.uk/hmrc-internal-manuals/example/section'
+    assert select('plus-govuk-manual',govuk)[3]=='/hmrc-internal-manuals/example'
+    world={'id':'123','text':'CC BY 3.0 IGO. '+public,'metadata':{'url':'https://documents.worldbank.org/curated/en/123','title':'Household energy saving handbook'}}
+    assert select('plus-worldbank',world) and select('plus-worldbank',{**world,'text':public}) is None
+    paper={'id':'1234.5678','text':'Statistics and probability. Worked example 1: sample with 10 or 20 values. '+prose,
+           'metadata':{'license':'https://creativecommons.org/licenses/by/4.0/','url':'https://arxiv.org/abs/1234.5678v2'}}
+    assert select('plus-arxiv',paper)[3]=='1234.5678'
+    with TemporaryDirectory() as d:
+        path=Path(d)/'news.tar.gz'; c=Counter()
+        scan=json.dumps({'lccn':{'title':'Gazette','lccn':'sn12345678'},'full articles':[{'headline':'Gardening at home','article':prose}]}).encode()
+        with tarfile.open(path,'w:gz') as archive:
+            member=tarfile.TarInfo('faro_1920/sn12345678/1920-03-04_1_edition01_001.json')
+            member.size=len(scan); archive.addfile(member,BytesIO(scan))
+        [article]=list(stories_rows(path,c))
+        assert c['input_rows']==1 and select('plus-stories',article)[3]=='sn12345678:1920-03'
+        assert select('plus-stories',{**article,'metadata':{**article['metadata'],'date':'1940-03-04'}}) is None
     seen={}
     for wave in CATALOGS:
         for key,cfg in read(CATALOGS[wave])['sources'].items():
             rule=cfg.get('rule',key)
-            identity=(cfg['repo'],cfg['revision'],cfg['directory'],cfg.get('file_suffix'),rule)
-            positions=set(shard_window(list(range(100)),cfg))
+            identity=(cfg.get('repo'),cfg.get('revision'),cfg.get('directory'),cfg.get('file_suffix'),rule,tuple(cfg.get('file_names',())),cfg.get('query'))
+            positions=set(shard_window(list(range(256)),cfg))
             prior=seen.setdefault(identity,set())
             if wave=='wiki':
                 assert cfg['reinspect_alias'] and positions==prior,key

@@ -13,12 +13,18 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import APPLIED, EXPANSION, FRONTIER, PLUS, PRACTICAL_WAVE, SCALE, SPEC, WIKI_WAVE, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
 
 INPUT=ROOT/'configs/ethiel-grounded-candidate-audit-inputs.json'
+
+
+def practical_plus_pins(run):
+    plan=read(PLUS)['planning']
+    return {**read(INPUT),'frontier_tranche_run':plan['frontier_run'],
+            'applied_tranche_run':plan['applied_run'],'practical_plus_tranche_run':run}
 
 
 def manifest(prefix,rev,token,schema):
@@ -30,7 +36,7 @@ def manifest(prefix,rev,token,schema):
     return d
 
 
-def inventory(pins, rev, token, public_sha, upstream_counts):
+def inventory(pins, rev, token, public_sha, upstream_counts, missing=None):
     require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
     bulk_waves=(('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION),
                 ('scale_tranche_run',SCALE),('practical_tranche_run',PRACTICAL_WAVE),('wiki_tranche_run',WIKI_WAVE))
@@ -38,6 +44,8 @@ def inventory(pins, rev, token, public_sha, upstream_counts):
         bulk_waves+= (('frontier_tranche_run',FRONTIER),)
     if 'applied_tranche_run' in pins:
         bulk_waves+= (('applied_tranche_run',APPLIED),)
+    if 'practical_plus_tranche_run' in pins:
+        bulk_waves+= (('practical_plus_tranche_run',PLUS),)
     run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
     require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
             'bad source run pins')
@@ -46,7 +54,14 @@ def inventory(pins, rev, token, public_sha, upstream_counts):
         base=f'{root}/gh-{pins[batch]}/bulk'
         for source,spec in read(catalog)['sources'].items():
             prefix=f'{base}/{source}'
-            d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
+            from huggingface_hub.errors import EntryNotFoundError
+            try:
+                d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
+            except EntryNotFoundError:
+                if catalog!=PLUS or missing is None:
+                    raise
+                missing.append(source)
+                continue
             require(d['source_id']==source and d['source']==spec and d['exclusion_sha256']==public_sha
                     and d['source_spec_sha256']==digest(catalog),'incorrect bulk source identity')
             upstream_counts[source]=d['counts']
@@ -156,6 +171,7 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument('--include-this-frontier-run',action='store_true')
     group.add_argument('--applied-pilot-frontier-run')
+    group.add_argument('--include-this-practical-plus-run',action='store_true')
     a=p.parse_args()
     run=os.getenv('GITHUB_RUN_ID','')
     require(os.getenv('GITHUB_REPOSITORY')=='nexuss0781/Ethiel' and re.fullmatch('[1-9][0-9]*',run),'verified audit run required')
@@ -164,11 +180,17 @@ def main():
         pins={**pins,'frontier_tranche_run':run}
     if a.applied_pilot_frontier_run:
         pins={**pins,'frontier_tranche_run':a.applied_pilot_frontier_run,'applied_tranche_run':run}
+    if a.include_this_practical_plus_run:
+        pins=practical_plus_pins(run)
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
     upstream_counts={}
     accepted_by_source={s:Counter() for s in read(APPLIED)['sources']} if a.applied_pilot_frontier_run else {}
-    stream=list(inventory(pins,head,token,index_sha,upstream_counts))
+    if a.include_this_practical_plus_run:
+        accepted_by_source={s:Counter() for s in read(PLUS)['sources']}
+    missing=[] if a.include_this_practical_plus_run else None
+    stream=list(inventory(pins,head,token,index_sha,upstream_counts,missing))
+    require(not missing or len(missing)<len(accepted_by_source),'no new Practical+ lanes were verified')
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp)
         with sqlite3.connect(root/'index.sqlite3') as db:
@@ -180,7 +202,9 @@ def main():
         stats=root/'audit.json'
         dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
                     'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
-                    'applied_pilot_accepted':accepted_by_source,
+                    'applied_pilot_accepted':accepted_by_source if a.applied_pilot_frontier_run else {},
+                    'practical_plus_accepted':accepted_by_source if a.include_this_practical_plus_run else {},
+                    'missing_practical_plus_lanes':missing or [],
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0,
                     'holdout_screen':{'normalized_english_words':True,'passage_words':HoldoutPassages.WIDTH,
@@ -205,6 +229,9 @@ def main():
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             out.write(f'Candidate-only audit: {records:,} unique records; at most {optimistic:,} quota-matched targets; '
                       f'at least {short:,} targets short. No approved targets.\n\n')
+            if a.include_this_practical_plus_run:
+                out.write(f'New verified lanes: {len(accepted_by_source)-len(missing)}/{len(accepted_by_source)}. '
+                          f'Missing lanes: {", ".join(missing) or "none"}.\n\n')
             for k,v in counts.items():
                 out.write(f'- **{k}:** {v.get("train_records",0):,} candidate records; '
                           f'{v["candidate_target_upper_bound"]:,} candidate train bytes; '

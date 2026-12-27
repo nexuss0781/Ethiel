@@ -10,6 +10,8 @@ on:
       - 'configs/ethiel-grounded-bulk-wiki.json'
       - 'configs/ethiel-grounded-bulk-frontier.json'
       - 'configs/ethiel-grounded-bulk-applied.json'
+      - 'configs/ethiel-grounded-bulk-practical-plus.json'
+      - 'scripts/fresh/native_cpu_practical_plus.py'
       - 'scripts/fresh/native_cpu_applied_rules.py'
       - 'scripts/fresh/native_cpu_frontier_rules.py'
       - 'tests/grounded_bulk_candidates.py'
@@ -18,17 +20,18 @@ on:
     inputs:
       catalog:
         type: choice
-        options: [applied, frontier, wiki, practical, scale, expansion, base]
-        default: applied
+        options: [practical-plus, applied, frontier, wiki, practical, scale, expansion, base]
+        default: practical-plus
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'applied' }}
+  group: ethiel-grounded-bulk-candidates-${{ inputs.catalog || 'practical-plus' }}
   cancel-in-progress: false
 env:
   HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
   HF_HUB_DISABLE_TELEMETRY: '1'
+  HF_HUB_DOWNLOAD_TIMEOUT: '120'
   HF_HUB_DISABLE_XET: '1'
 jobs:
   plan:
@@ -44,7 +47,7 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          CATALOG: ${{ inputs.catalog || 'applied' }}
+          CATALOG: ${{ inputs.catalog || 'practical-plus' }}
         run: |
           case "$CATALOG" in
             base) spec=configs/ethiel-grounded-bulk-candidates.json ;;
@@ -52,6 +55,7 @@ jobs:
             scale) spec=configs/ethiel-grounded-bulk-scale.json ;;
             practical) spec=configs/ethiel-grounded-bulk-practical.json ;;
             wiki) spec=configs/ethiel-grounded-bulk-wiki.json ;;
+            practical-plus) spec=configs/ethiel-grounded-bulk-practical-plus.json ;;
             applied) spec=configs/ethiel-grounded-bulk-applied.json ;;
             frontier) spec=configs/ethiel-grounded-bulk-frontier.json ;;
             *) exit 1 ;;
@@ -63,7 +67,7 @@ jobs:
     needs: plan
     if: github.repository == 'nexuss0781/Ethiel'
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -89,7 +93,9 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/transport"
           "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
-          if [[ "$SOURCE" == practical-gov-pilot-* ]]; then
+          if [[ "$SOURCE" == *-govuk-plus-* || "$SOURCE" == practical-worldbank-plus-* ]]; then
+            "$RUNNER_TEMP/transport/bin/pip" -q install requests==2.32.5 beautifulsoup4==4.13.5
+          elif [[ "$SOURCE" == practical-gov-pilot-* || "$SOURCE" == practical-dotgov-plus-* ]]; then
             "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1 tokenizers==0.21.4
           elif [[ "$SOURCE" == reference-wikipedia-* ]]; then
             "$RUNNER_TEMP/transport/bin/pip" -q install pyarrow==19.0.1
@@ -120,9 +126,12 @@ jobs:
 
   consolidated-audit:
     needs: [plan, acquire]
-    if: github.repository == 'nexuss0781/Ethiel' && (needs.plan.outputs.catalog == 'frontier' || needs.plan.outputs.catalog == 'applied')
+    if: >-
+      ${{ !cancelled() && github.repository == 'nexuss0781/Ethiel' && needs.plan.result == 'success' &&
+      (needs.plan.outputs.catalog == 'practical-plus' || (needs.acquire.result == 'success' &&
+      (needs.plan.outputs.catalog == 'frontier' || needs.plan.outputs.catalog == 'applied'))) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       CATALOG: ${{ needs.plan.outputs.catalog }}
       CATALOG_PATH: ${{ needs.plan.outputs.spec }}
@@ -149,28 +158,35 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
         run: |
-          if [[ "$CATALOG" == applied ]]; then
+          if [[ "$CATALOG" == practical-plus ]]; then
+            audit_args=(--include-this-practical-plus-run)
+          elif [[ "$CATALOG" == applied ]]; then
             audit_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
           else
             audit_args=(--include-this-frontier-run)
           fi
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_audit.py \
             "${audit_args[@]}" --exclusions exclusions/public-exclusion-sha256.txt
-      - name: Measure provisional native tokens for the combined audit and each pilot lane
-        if: env.CATALOG == 'applied'
+      - name: Measure provisional native tokens for the combined audit and new lanes
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_CACHE: ${{ runner.temp }}/frontier-audit-cache
         run: |
           make -j2
+          if [[ "$CATALOG" == practical-plus ]]; then
+            estimate_args=(--include-practical-plus)
+          else
+            estimate_args=(--applied-pilot-frontier-run "$FRONTIER_RUN")
+          fi
           "$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_candidate_tokens.py \
-            --audit-run "$GITHUB_RUN_ID" --applied-pilot-frontier-run "$FRONTIER_RUN" \
-            --binary build/ethiel --out applied-pilot-token-counts.json
+            --audit-run "$GITHUB_RUN_ID" "${estimate_args[@]}" \
+            --binary build/ethiel --out candidate-token-counts.json
       - uses: actions/upload-artifact@v4
-        if: env.CATALOG == 'applied'
+        if: env.CATALOG == 'applied' || env.CATALOG == 'practical-plus'
         with:
-          name: applied-pilot-token-counts
-          path: applied-pilot-token-counts.json
+          name: ${{ env.CATALOG }}-token-counts
+          path: candidate-token-counts.json
           if-no-files-found: error
       - if: always()
         run: rm -rf -- "$RUNNER_TEMP/frontier-audit-cache" exclusions
