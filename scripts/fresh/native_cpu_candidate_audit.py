@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import EXPANSION, SPEC, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import EXPANSION, SCALE, SPEC, exclude_index, overlap, stamp, words
 from native_cpu_candidates import SPECS as GITHUB_SOURCES
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
@@ -32,10 +32,12 @@ def manifest(prefix,rev,token,schema):
 
 def inventory(pins, rev, token, public_sha, upstream_counts):
     require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
-    for key in ('github_tranche_run','bulk_tranche_run','workbench_tranche_run','expansion_tranche_run'):
-        require(re.fullmatch('[1-9][0-9]*',pins[key]),'bad source run pin')
+    bulk_waves=(('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION),('scale_tranche_run',SCALE))
+    run_keys={'github_tranche_run','workbench_tranche_run',*(k for k,_ in bulk_waves)}
+    require(set(pins)==run_keys|{'schema'} and all(re.fullmatch('[1-9][0-9]*',pins[k]) for k in run_keys),
+            'bad source run pins')
     root=f'{PREFIX}/candidate-tranches'
-    for batch,catalog in (('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION)):
+    for batch,catalog in bulk_waves:
         base=f'{root}/gh-{pins[batch]}/bulk'
         for source,spec in read(catalog)['sources'].items():
             prefix=f'{base}/{source}'
@@ -167,6 +169,11 @@ def main():
                                       'holdout_stride':HoldoutPassages.STRIDE,'complete_near_duplicate_screen':False}})
         latest=revision(api.model_info(REPO,token=token).sha)
         saved=publish(api,token,f'{PREFIX}/candidate-audits/gh-{run}',latest,{'audit.json':stats,'review-queue.jsonl':review_path})
+        records=sum(v.get('train_records',0) for v in counts.values())
+        optimistic=sum(min(v['target_floor'],v['candidate_target_upper_bound']) for v in counts.values())
+        short=sum(v['shortfall_at_least'] for v in counts.values())
+        print(f'::notice title=Overall candidate coverage::{records} screened records; '
+              f'at most {optimistic} quota-matched candidate targets; at least {short} targets short.')
         for k,v in counts.items():
             print(f'::notice title={k} candidate audit::{v.get("train_records",0)} unique candidate records, '
                   f'{v["candidate_target_upper_bound"]} train bytes, at least {v["shortfall_at_least"]} targets short.')
@@ -175,6 +182,8 @@ def main():
                   f'{counts_by_source.get("train",0)} train candidates, {counts_by_source.get("holdout",0)} holdout candidates.')
         print(f'Private candidate audit and sample verified at {saved}; no corpus approved.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+            out.write(f'Candidate-only audit: {records:,} unique records; at most {optimistic:,} quota-matched targets; '
+                      f'at least {short:,} targets short. No approved targets.\n\n')
             for k,v in counts.items():
                 out.write(f'- **{k}:** {v.get("train_records",0):,} candidate records; '
                           f'{v["candidate_target_upper_bound"]:,} candidate train bytes; '
