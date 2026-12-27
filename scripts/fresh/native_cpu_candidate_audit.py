@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict, Counter
 import heapq
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from campaign import ROOT, digest, dump, fact, read, require
 from native_cpu import DEFAULT
-from native_cpu_bulk_candidates import SPEC, exclude_index, overlap, stamp, words
+from native_cpu_bulk_candidates import EXPANSION, SPEC, exclude_index, overlap, stamp, words
 from native_cpu_run_store import publish
 from native_cpu_store import PREFIX, REPO, remote, revision, transient_remote, writer
 
@@ -28,21 +29,24 @@ def manifest(prefix,rev,token,schema):
     return d
 
 
-def inventory(pins, rev, token, public_sha):
+def inventory(pins, rev, token, public_sha, upstream_counts):
     require(pins['schema']=='ethiel.grounded-candidate-audit-inputs.v1','bad audit pins')
-    for key in ('github_tranche_run','bulk_tranche_run','workbench_tranche_run'):
+    for key in ('github_tranche_run','bulk_tranche_run','workbench_tranche_run','expansion_tranche_run'):
         require(re.fullmatch('[1-9][0-9]*',pins[key]),'bad source run pin')
     root=f'{PREFIX}/candidate-tranches'
-    base=f'{root}/gh-{pins["bulk_tranche_run"]}/bulk'
-    for source,spec in read(SPEC)['sources'].items():
-        prefix=f'{base}/{source}'
-        d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
-        require(d['source_id']==source and d['source']==spec and d['exclusion_sha256']==public_sha,'incorrect bulk source identity')
-        for key,split in (('evaluation-candidate.txt','holdout'),('documents.txt','train')):
-            choice=[x for x in d['files'] if x['path']==f'sources/{spec["bucket"]}/{source}/{key}']
-            require(len(choice)<=1,'duplicate source path')
-            if choice:
-                yield prefix,choice[0],spec['bucket'],split,True
+    for batch,catalog in (('bulk_tranche_run',SPEC),('expansion_tranche_run',EXPANSION)):
+        base=f'{root}/gh-{pins[batch]}/bulk'
+        for source,spec in read(catalog)['sources'].items():
+            prefix=f'{base}/{source}'
+            d=manifest(prefix,rev,token,'ethiel.grounded-bulk-tranche.v1')
+            require(d['source_id']==source and d['source']==spec and d['exclusion_sha256']==public_sha
+                    and d['source_spec_sha256']==digest(catalog),'incorrect bulk source identity')
+            upstream_counts[source]=d['counts']
+            for key,split in (('evaluation-candidate.txt','holdout'),('documents.txt','train')):
+                choice=[x for x in d['files'] if x['path']==f'sources/{spec["bucket"]}/{source}/{key}']
+                require(len(choice)<=1,'duplicate source path')
+                if choice:
+                    yield prefix,choice[0],spec['bucket'],split,True
     small=f'{root}/gh-{pins["github_tranche_run"]}'
     d=manifest(small,rev,token,'ethiel.grounded-candidate-tranche.v1')
     for item in d['entries']:
@@ -65,7 +69,7 @@ def bounded_lines(path):
 def scan(db,root,stream,rev,token,exclude,floors):
     db.execute('CREATE TABLE hashes (digest BLOB PRIMARY KEY) WITHOUT ROWID')
     counts=defaultdict(Counter); review=defaultdict(list)
-    limit=500
+    limit=200
     # A duplicate holdout wins over a train occurrence, regardless of source order.
     stream=sorted(stream,key=lambda item:item[3]!='holdout')
     for prefix,entry,bucket,split,already_screened in stream:
@@ -84,9 +88,13 @@ def scan(db,root,stream,rev,token,exclude,floors):
                 c[f'{split}_bytes']+=len(raw); c[f'{split}_records']+=1
                 if split=='train':
                     priority=-int.from_bytes(stamp('review',mark.hex()),'big')
+                    source=Path(entry['path']).parent.name
+                    private_directory=f'{prefix}/{Path(entry["path"]).parent.as_posix()}'
+                    evidence='provenance.jsonl' if already_screened else ('checks.jsonl' if source=='workbench' else 'provenance.json')
                     item=(priority,mark.hex(),{'private_path':f'{prefix}/{entry["path"]}','line':line,'bucket':bucket,
-                            'sha256':mark.hex(),'excerpt':text[:1400]})
-                    q=review[bucket]
+                            'normalized_sha256':mark.hex(),'text_sha256':sha256(raw[:-1]).hexdigest(),
+                            'evidence_path':f'{private_directory}/{evidence}','excerpt':text[:1400]})
+                    q=review[(bucket,source)]
                     if len(q)<limit:
                         heapq.heappush(q,item)
                     elif item[0]>q[0][0]:
@@ -97,8 +105,8 @@ def scan(db,root,stream,rev,token,exclude,floors):
         c=counts[bucket]
         # Each byte contributes at most one base token; trailing LF is already counted and bounds EOS.
         result[bucket]={**dict(c),'target_floor':floor,'candidate_target_upper_bound':c['train_bytes'],
-                        'shortfall_at_least':max(0,floor-c['train_bytes']),'review_sample':len(review[bucket])}
-    return result,[item[2] for b in floors for item in sorted(review[b],reverse=True)]
+                        'shortfall_at_least':max(0,floor-c['train_bytes']),'review_sample':sum(len(items) for (b,_),items in review.items() if b==bucket)}
+    return result,[item[2] for key in sorted(review) for item in sorted(review[key],reverse=True)]
 
 
 def main():
@@ -108,7 +116,8 @@ def main():
     plan=read(DEFAULT); floors={s['id']:s['unique_floor'] for s in plan['sources']}; pins=read(INPUT)
     index_sha=read(SPEC)['public_exclusions']['sha256']; exclude=exclude_index(a.exclusions,index_sha)
     api,token=writer(); head=revision(api.model_info(REPO,token=token).sha)
-    stream=list(inventory(pins,head,token,index_sha))
+    upstream_counts={}
+    stream=list(inventory(pins,head,token,index_sha,upstream_counts))
     with TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         root=Path(tmp)
         with sqlite3.connect(root/'index.sqlite3') as db:
@@ -119,7 +128,7 @@ def main():
                 out.write(json.dumps(item,ensure_ascii=False)+'\n')
         stats=root/'audit.json'
         dump(stats,{'schema':'ethiel.grounded-candidate-review-queue.v1','status':'candidate-not-approved',
-                    'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,
+                    'pins':pins,'private_input_revision':head,'exclusion_sha256':index_sha,'buckets':counts,'upstream_counts':upstream_counts,
                     'review':fact(review_path,root),'near_duplicate_review_complete':False,'human_review_complete':False,
                     'rights_review_complete':False,'approved_targets':0})
         latest=revision(api.model_info(REPO,token=token).sha)
@@ -127,6 +136,9 @@ def main():
         for k,v in counts.items():
             print(f'::notice title={k} candidate audit::{v.get("train_records",0)} unique candidate records, '
                   f'{v["candidate_target_upper_bound"]} train bytes, at least {v["shortfall_at_least"]} targets short.')
+        for source,counts_by_source in upstream_counts.items():
+            print(f'::notice title={source} retention::{counts_by_source.get("input_rows",0)} parsed; '
+                  f'{counts_by_source.get("train",0)} train candidates, {counts_by_source.get("holdout",0)} holdout candidates.')
         print(f'Private candidate audit and sample verified at {saved}; no corpus approved.')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             for k,v in counts.items():

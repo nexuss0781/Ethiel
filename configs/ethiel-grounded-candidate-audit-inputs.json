@@ -2,5 +2,6 @@
   "schema": "ethiel.grounded-candidate-audit-inputs.v1",
   "github_tranche_run": "52002353740",
   "bulk_tranche_run": "52062912593",
-  "workbench_tranche_run": "52062985787"
+  "workbench_tranche_run": "52062985787",
+  "expansion_tranche_run": "52063480733"
 }
