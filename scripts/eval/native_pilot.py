@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 from statistics import mean
@@ -48,6 +49,16 @@ def identity(state):
             'checkpoint': state['checkpoint']}
 
 
+def bind_replay(run, rev):
+    """Use only a completed checkpoint emitted in the calling training workflow."""
+    global RUN, REV, PREFIX, CHECKPOINT_SHA
+    check(re.fullmatch(r'[1-9][0-9]*',run or '') and re.fullmatch(r'[a-f0-9]{40}',rev or ''),
+          'invalid locked pilot replay pins')
+    RUN, REV = int(run), rev
+    PREFIX = f'runs/gh-{RUN}'
+    CHECKPOINT_SHA = None  # The immutable run-bound state provides the new checkpoint digest.
+
+
 def fetch(out, prose):
     # This command runs only in the custody step; the benchmark process is never
     # given the Hub credential or its cache.
@@ -65,7 +76,9 @@ def fetch(out, prose):
           manifest['totalTargets']==TARGETS, 'private matrix checkpoint did not match the completed pilot')
     check(manifest['tokenizer']=={k:lock['tokenizer'][k] for k in ('sha256','bytes')} and
           manifest['validation']=={k:lock['splits']['pretrain']['validation'][k] for k in ('sha256','bytes')}, 'lock drift')
-    check(state['checkpoint']['sha256']==CHECKPOINT_SHA, 'final checkpoint digest drift')
+    saved=state['checkpoint']['sha256']
+    check(re.fullmatch(r'[a-f0-9]{64}',saved) and (CHECKPOINT_SHA is None or saved==CHECKPOINT_SHA),
+          'final checkpoint digest drift')
     out.mkdir()
     download(f'{PREFIX}/round-06/candidate.ethckpt', REV, token, out/'model.ethckpt', state['checkpoint'])
     download(f'{PREFIX}/campaign-inputs/tokenizer.ethtok', REV, token, out/'tokenizer.ethtok', manifest['tokenizer'])
@@ -139,7 +152,7 @@ def cell(a):
     check(task in r.CONFIG['base_suite'] and 0 <= a.index < SHARDS[task], 'invalid benchmark slice')
     check(0 <= a.sub_index < a.sub_count <= 16, 'invalid recovery subdivision')
     pin = read(a.inputs/'identity.json')
-    check(pin['repo_revision']==REV and pin['training_targets']==TARGETS, 'wrong checkpoint identity')
+    check(pin['repo_revision']==REV and pin['training_run']==RUN and pin['training_targets']==TARGETS, 'wrong checkpoint identity')
     sys.path.insert(0, str(a.recipe/'text/evaluation'))
     coverage = {}
 
@@ -288,6 +301,8 @@ def main():
     p.add_argument('--sub-index',type=int,default=0);p.add_argument('--sub-count',type=int,default=1)
     p.add_argument('--retry-datasets',action='store_true')
     a=p.parse_args()
+    if replay_revision := os.getenv('ETHIEL_LOCKED_REPLAY_REVISION'):
+        bind_replay(os.getenv('GITHUB_RUN_ID'),replay_revision)
     if a.mode=='matrix': print(json.dumps({'include':[{'task':t,'index':i} for t,n in SHARDS.items() for i in range(n)]}))
     elif a.mode=='fetch':
         try: fetch(a.inputs,a.with_prose)

@@ -2,7 +2,7 @@ name: Ethiel 135M — complete the locked pretraining pass
 on:
   workflow_dispatch:
   push:
-    branches: ['arena/ed62402a-ethiel']
+    branches: ['arena/ed62402a-ethiel', 'arena/bd3f08ca-ethiel']
     paths: ['.github/workflows/ethiel-135m-complete-pilot.yml']
 permissions:
   contents: read
@@ -146,3 +146,12 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+  benchmark:
+    name: Benchmark the completed locked pilot on the frozen suite
+    if: github.ref_name == 'arena/bd3f08ca-ethiel'
+    needs: [round6, verify_completion]
+    uses: ./.github/workflows/ethiel-135m-base-qualification.yml
+    with:
+      final_revision: ${{ needs.round6.outputs.checkpoint_revision }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}

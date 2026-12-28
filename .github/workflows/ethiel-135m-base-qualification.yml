@@ -1,13 +1,24 @@
 name: Qualify the completed native Ethiel 135M base
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      final_revision:
+        type: string
+        required: true
+        description: Verified round-six private revision from this run
+    secrets:
+      HF_TOKEN:
+        required: true
   push:
     branches: ['arena/ed62402a-ethiel']
     paths: ['.github/workflows/ethiel-135m-base-qualification.yml']
 permissions:
   contents: read
+env:
+  ETHIEL_LOCKED_REPLAY_REVISION: ${{ inputs.final_revision || '' }}
 concurrency:
-  group: ethiel-135m-10m-base-qualification
+  group: ethiel-135m-10m-base-qualification-${{ inputs.final_revision || 'historical' }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -120,7 +131,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
-      - name: Record the evidence without starting another training stage
+      - name: Record historical evidence without starting another training stage
+        if: inputs.final_revision == '' && github.ref_name == 'arena/ed62402a-ethiel'
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
