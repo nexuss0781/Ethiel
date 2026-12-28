@@ -109,8 +109,6 @@ jobs:
     needs: [public, prose]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,25 +129,3 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
-      - name: Record historical evidence without starting another training stage
-        if: inputs.final_revision == '' && github.ref_name == 'arena/ed62402a-ethiel'
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == nexuss0781/Ethiel && "$GITHUB_REF_NAME" == arena/ed62402a-ethiel ]]
-          cp qualified/scorecard.md docs/ethiel-135m-10m-base-scorecard.md
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('docs/conversational-training-todos.md')
-          s=p.read_text()
-          old='- [ ] **Qualify the 10M checkpoint.** Verify the private weights/tokenizer, measure full fixed held-out prose NLL with the same tokenizer, and report all **nine frozen base benchmarks** against the same-protocol reference. Use the completed matrix run to estimate CPU time, storage, and restart cost.'
-          new='- [x] **Qualify the 10M checkpoint.** The [native base scorecard](ethiel-135m-10m-base-scorecard.md) records verified private weights, the full fixed held-out prose NLL, all nine frozen benchmarks, and the resulting promotion-gate decision. Review the measured CPU cost before scheduling a larger checkpoint.'
-          if old not in s and new not in s: raise SystemExit('TODO entry changed')
-          p.write_text(s.replace(old,new))
-          PY
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add docs/ethiel-135m-10m-base-scorecard.md docs/conversational-training-todos.md
-          if ! git diff --cached --quiet; then
-            git commit -m 'Record the native 10M base qualification scorecard'
-            git push origin "HEAD:$GITHUB_REF_NAME"
-          fi

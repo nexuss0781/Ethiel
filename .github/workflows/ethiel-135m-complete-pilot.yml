@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: ['arena/ed62402a-ethiel', 'arena/bd3f08ca-ethiel']
-    paths: ['.github/workflows/ethiel-135m-complete-pilot.yml']
+    paths:
+      - '.github/workflows/ethiel-135m-complete-pilot.yml'
+      - '.github/workflows/ethiel-135m-base-qualification.yml'
 permissions:
   contents: read
   actions: read
