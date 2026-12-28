@@ -1,0 +1,106 @@
+name: Ethiel Grounded — training intake preflight
+on:
+  push:
+    branches: [arena/bd3f08ca-ethiel]
+    paths:
+      - '.github/workflows/ethiel-grounded-routed-training-preflight.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ethiel-grounded-routed-training-preflight-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  AUDIT_RUN: '52177185108'
+  AUDIT_ARTIFACT: '18011437131'
+  AUDIT_CODE: '07a67e12b8f5a206b7b7d8b790759545c9f79604'
+  AUDIT_DIGEST: 'sha256:83643ad0a4043af1dcfe84fa6d0cacaa1150c90760486b5f53238e433e6e2cf7'
+  HF_HUB_DISABLE_IMPLICIT_TOKEN: '1'
+  HF_HUB_DISABLE_TELEMETRY: '1'
+jobs:
+  coverage:
+    if: github.repository == 'nexuss0781/Ethiel'
+    name: Read the recovered corpus token estimate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the artifact belongs to the successful final recovery audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$AUDIT_ARTIFACT" | jq -e \
+            --arg run "$AUDIT_RUN" --arg code "$AUDIT_CODE" --arg digest "$AUDIT_DIGEST" \
+            '.expired == false and .name == "routed-final-token-counts" and .digest == $digest and
+              (.workflow_run.id | tostring) == $run and .workflow_run.head_sha == $code'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AUDIT_RUN" | jq -e \
+            --arg code "$AUDIT_CODE" '.status == "completed" and .conclusion == "success" and .head_sha == $code'
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ env.AUDIT_ARTIFACT }}
+          run-id: ${{ env.AUDIT_RUN }}
+          github-token: ${{ github.token }}
+          path: audited
+      - name: Report bucket coverage without promoting candidates
+        run: |
+          python3 -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path('audited/routed-tokens.json')
+          assert p.stat().st_size < 1024*1024, 'oversize metadata'
+          audit=json.loads(p.read_text())
+          cfg=json.loads(Path('configs/ethiel-grounded-135m-native-cpu.json').read_text())
+          assert audit['schema']=='ethiel.grounded-candidate-token-estimate.v1'
+          assert audit['audit_run']==os.environ['AUDIT_RUN'] and audit['routed_stage']=='final' and audit['routed_resumed'] is True
+          assert audit['approved_targets']==0 and not audit['routed_missing']
+          quotas={s['id']:s['unique_floor'] for s in cfg['sources']}
+          assert sum(quotas.values())==cfg['training']['target_tokens']==3_000_000_000
+          rows=audit['buckets']
+          assert set(rows)==set(quotas)
+          parts=[]
+          for bucket,goal in quotas.items():
+              row=rows[bucket]; est=row['estimated_candidate_targets']; usable=row['estimated_usable_at_quota']; gap=row['estimated_remaining']
+              assert all(type(v) is int and v>=0 for v in (est,usable,gap))
+              assert row['goal']==goal and usable==min(est,goal) and gap==goal-usable
+              parts.append((bucket,goal,est,usable,gap))
+          total=sum(x[2] for x in parts); in_quota=sum(x[3] for x in parts); remaining=sum(x[4] for x in parts)
+          assert (total,in_quota,remaining)==tuple(audit[k] for k in ('estimated_candidate_targets','estimated_usable_at_quota','estimated_remaining'))
+          headline=f'{total:,} screened candidates; {in_quota:,} within quotas; {remaining:,} estimated remaining; 0 approved.'
+          print(f'::notice title=Routed final native estimate::{headline}')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write(f'**{headline}**\n\n| Bucket | Quota | Estimated candidates | In quota | Gap |\n|---|---:|---:|---:|---:|\n')
+              for bucket,goal,est,usable,gap in parts:
+                  print(f'::notice title={bucket} native estimate::{usable:,} in quota; {gap:,} remaining.')
+                  out.write(f'| {bucket} | {goal:,} | {est:,} | {usable:,} | {gap:,} |\n')
+          PY
+  intake:
+    if: github.repository == 'nexuss0781/Ethiel'
+    name: Check for reviewed private intake without dispatching training
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/transport"
+          "$RUNNER_TEMP/transport/bin/pip" -q install huggingface-hub==0.36.0
+      - id: discover
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: '"$RUNNER_TEMP/transport/bin/python" -B scripts/fresh/native_cpu_intake_store.py --discover'
+      - name: Report readiness status without exposing private inventory pins
+        env:
+          STATUS: ${{ steps.discover.outputs.status }}
+        run: |
+          case "$STATUS" in
+            absent) details='No reviewed corpus inventory in private custody. Packing and training are blocked.' ;;
+            reviewed) details='A reviewed inventory passed metadata checks. This preflight did not verify that it represents the new routed corpus and did not pack it.' ;;
+            already-initialized) details='An initialized pass exists for a reviewed inventory. This preflight did not verify that it represents the new routed corpus and did not resume it.' ;;
+            *) exit 1 ;;
+          esac
+          printf '::notice title=Reviewed intake status (%s)::%s\n' "$STATUS" "$details"
+          printf '%s\n' "$details" >> "$GITHUB_STEP_SUMMARY"
